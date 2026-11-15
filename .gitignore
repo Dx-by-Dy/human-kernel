@@ -1,0 +1,8 @@
+# Local agent instructions
+CLAUDE.md
+
+# Source documents added by the author
+*.pdf
+
+# Rust build output
+target/
