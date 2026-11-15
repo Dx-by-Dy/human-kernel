@@ -1,5 +1,5 @@
 //! Kernel sketch for step 1: tariff regimes, the daily limit and accepting a message.
-//! Written against the imagined API in `../api.rs`; it is not compiled yet.
+//! Written in step 1 against an imagined API; compiled against `hk-core` since step 2.
 
 #![no_std]
 #![forbid(unsafe_code)]

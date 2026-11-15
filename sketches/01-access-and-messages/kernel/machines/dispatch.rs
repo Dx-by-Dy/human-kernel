@@ -26,8 +26,12 @@ impl Dispatch for Access {
     fn dispatch(command: AccessCommand) -> Outgoing {
         match command {
             // The answer goes back to the session that asked.
-            AccessCommand::GrantUnit(grant) => Outgoing::route::<Session>(grant.session(), SessionEvent::UnitGranted(grant)),
-            AccessCommand::DenyUnit(denial) => Outgoing::route::<Session>(denial.session(), SessionEvent::UnitDenied(denial)),
+            AccessCommand::GrantUnit(grant) => {
+                Outgoing::route::<Session>(grant.session(), SessionEvent::UnitGranted(grant))
+            }
+            AccessCommand::DenyUnit(denial) => {
+                Outgoing::route::<Session>(denial.session(), SessionEvent::UnitDenied(denial))
+            }
         }
     }
 }

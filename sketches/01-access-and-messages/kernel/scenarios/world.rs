@@ -3,11 +3,11 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use hk::testing::{local, Sim};
+use hk::testing::{Sim, local};
 use hk::{Instant, Key};
 
 use crate::calc::coach::CoachPrompt;
-use crate::contracts::access::{access_view, AccessView};
+use crate::contracts::access::{AccessView, access_view};
 use crate::data::chat::{FeedItem, Sphere};
 use crate::data::keys::{ChatSession, Message, MessageId, User};
 use crate::data::notices::Confirmation;
@@ -77,7 +77,12 @@ impl World {
         self.try_send_as(self.user, session, text)
     }
 
-    pub(crate) fn try_send_as(&mut self, actor: Key<User>, session: Key<ChatSession>, text: &str) -> Result<(), &'static str> {
+    pub(crate) fn try_send_as(
+        &mut self,
+        actor: Key<User>,
+        session: Key<ChatSession>,
+        text: &str,
+    ) -> Result<(), &'static str> {
         let message = self.sim.new_id::<Message>();
         let event = self.message_event(actor, message, text);
         self.sim.send::<Session>(session, event).map_err(|rejection| rejection.code())

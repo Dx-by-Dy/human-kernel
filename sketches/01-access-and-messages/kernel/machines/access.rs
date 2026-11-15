@@ -13,9 +13,12 @@
 //!                                            Subscribed --SubscriptionEnded--> Free
 //! ```
 
-use hk::{ignore, no_change, record, Decision, Input, InconsistentLog, Instant, Key, Lifecycle, Machine};
+use hk::{
+    Decision, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, guard, ignore, no_change, record,
+    rule,
+};
 
-use crate::calc::tariff::{trial_end, DAILY_LIMIT};
+use crate::calc::tariff::{DAILY_LIMIT, trial_end};
 use crate::data::keys::{MessageId, User};
 use crate::data::notices::{Confirmation, SubscriptionNotice};
 use crate::data::time::MoscowDate;
@@ -54,7 +57,9 @@ impl hk::Declares for AccessEvent {
 }
 
 pub enum AccessChange {
-    TrialStarted { ends_at: Instant },
+    TrialStarted {
+        ends_at: Instant,
+    },
     TrialEnded,
     SubscriptionBegan,
     SubscriptionLapsed,
@@ -74,6 +79,7 @@ use AccessCommand::*;
 pub enum AccessTimer {
     TrialEnd,
 }
+impl Identity for AccessTimer {}
 use AccessTimer::*;
 
 /// The access machine never refuses an event: it answers sessions with commands.

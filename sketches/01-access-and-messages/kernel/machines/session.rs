@@ -12,9 +12,11 @@
 //! and a missing answer give the unit back (ReleaseUnit). The classifier and the coach
 //! each have 300 seconds to answer (AnswerDeadline timer); after that the message fails.
 
-use hk::{ignore, no_change, record, reject, Decision, Input, InconsistentLog, Key, Lifecycle, Machine};
+use hk::{
+    Decision, Identity, InconsistentLog, Input, Key, Lifecycle, Machine, guard, ignore, no_change, record, reject, rule,
+};
 
-use crate::calc::coach::{answer_deadline, coach_prompt, CoachPrompt, RiskCheck};
+use crate::calc::coach::{CoachPrompt, RiskCheck, answer_deadline, coach_prompt};
 use crate::data::chat::{Accepted, Chat, Pending, Sphere};
 use crate::data::keys::{ChatSession, MessageId, User};
 use crate::data::risk::{RiskVerdict, Verdict::*};
@@ -45,19 +47,34 @@ impl State {
 
 pub enum SessionEvent {
     /// The user creates a session (R-CHAT-1).
-    Create { actor: Key<User>, sphere: Sphere },
+    Create {
+        actor: Key<User>,
+        sphere: Sphere,
+    },
     /// The user sends a message (R-CHAT-4).
-    SendMessage { actor: Key<User>, message: MessageId, text: MessageText },
+    SendMessage {
+        actor: Key<User>,
+        message: MessageId,
+        text: MessageText,
+    },
     /// The access machine granted a unit for a message.
     UnitGranted(Grant),
     /// The access machine refused a unit.
     UnitDenied(Denial),
     /// The risk classifier answered.
-    RiskAssessed { message: MessageId, verdict: RiskVerdict },
+    RiskAssessed {
+        message: MessageId,
+        verdict: RiskVerdict,
+    },
     /// The coach model answered.
-    CoachReplied { message: MessageId, reply: CoachText },
+    CoachReplied {
+        message: MessageId,
+        reply: CoachText,
+    },
     /// The coach model failed.
-    CoachFailed { message: MessageId },
+    CoachFailed {
+        message: MessageId,
+    },
     TimerFired(SessionTimer),
 }
 use SessionEvent::*;
@@ -111,6 +128,7 @@ pub enum SessionTimer {
     /// The classifier or the coach has to answer about this message by then (R-CHAT-8).
     AnswerDeadline(MessageId),
 }
+impl Identity for SessionTimer {}
 use SessionTimer::*;
 
 impl Machine for Session {

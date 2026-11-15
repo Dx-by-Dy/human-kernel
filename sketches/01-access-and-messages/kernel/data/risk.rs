@@ -1,6 +1,6 @@
 //! The risk classifier's verdict (R-CHAT-5).
 
-use hk::Value;
+use hk::{Value, rule};
 
 /// The verdict on one user message. The variants are not visible outside the kernel,
 /// so the shell can pass a verdict on but cannot branch on it (README, finding 11).

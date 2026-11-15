@@ -5,7 +5,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use hk::{Duration, Instant, Key, Payload, Witness};
+use hk::{Duration, Instant, Key, Payload, Witness, rule};
 
 use crate::data::chat::{Chat, FeedItem, Pending};
 use crate::data::keys::{ChatSession, MessageId};

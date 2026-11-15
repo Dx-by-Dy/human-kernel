@@ -1,0 +1,18 @@
+[package]
+name = "hk-core"
+description = "Kernel side of human-kernel: type classes, machines, decisions and the simulator."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hk-macros = { path = "../hk-macros" }
+serde = { version = "1", default-features = false, features = ["alloc"] }
+
+[features]
+# The simulator for business scenarios. Enable it only in dev-dependencies.
+testing = []
+
+[[test]]
+name = "sim"
+required-features = ["testing"]

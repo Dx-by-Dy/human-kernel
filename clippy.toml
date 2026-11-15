@@ -1,0 +1,5 @@
+# Scenarios fail by panicking, like any Rust test (sketch README, finding 17).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

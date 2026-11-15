@@ -1,6 +1,6 @@
 //! Moscow calendar days (R-COM-2).
 
-use hk::{Instant, Value};
+use hk::{Instant, Value, rule};
 
 /// Moscow time is UTC+03:00 with no daylight saving.
 const MOSCOW_OFFSET_SECONDS: i64 = 10_800;

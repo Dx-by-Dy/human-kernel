@@ -1,7 +1,7 @@
 //! The data of a coaching session (R-CHAT-1).
 
 use alloc::vec::Vec;
-use hk::{Key, Value};
+use hk::{Key, Value, rule};
 
 use super::keys::{MessageId, User};
 use super::text::{CoachText, MessageText};
@@ -34,6 +34,16 @@ impl Sphere {
             _ => Err(UnknownSphere),
         }
     }
+
+    /// The name the client shows.
+    pub(crate) fn name(self) -> &'static str {
+        match self.0 {
+            Kind::Business => "business",
+            Kind::Career => "career",
+            Kind::Life => "life",
+            Kind::General => "general",
+        }
+    }
 }
 
 /// Owner, sphere and the feed of a session.
@@ -63,6 +73,10 @@ impl Chat {
 
     pub(crate) fn owner(&self) -> Key<User> {
         self.owner
+    }
+
+    pub(crate) fn sphere(&self) -> Sphere {
+        self.sphere
     }
 
     pub(crate) fn feed(&self) -> &[FeedItem] {
@@ -118,14 +132,14 @@ impl Pending {
 
     /// The message got its unit.
     pub(crate) fn accept(self, held: Held) -> Accepted {
-        Accepted { id: self.id, text: self.text, held }
+        Accepted { id: self.id, held }
     }
 }
 
-/// A message that holds a unit and waits for the classifier or the coach.
+/// A message that holds a unit and waits for the classifier or the coach. Its text
+/// is already in the feed.
 pub struct Accepted {
     id: MessageId,
-    text: MessageText,
     held: Held,
 }
 impl Value for Accepted {}

@@ -1,6 +1,6 @@
 //! What the user sees about their access (R-TAR-1, R-TAR-2, R-TAR-7).
 
-use hk::Instant;
+use hk::{Instant, rule};
 use serde::Serialize;
 
 use crate::calc::tariff::DAILY_LIMIT;
@@ -46,12 +46,6 @@ pub fn access_view(access: Option<&Access>, now: Instant) -> AccessView {
 
 impl AccessView {
     fn only(regime: &'static str) -> Self {
-        Self {
-            regime,
-            trial_seconds_left: None,
-            messages_used_today: None,
-            messages_left_today: None,
-            resets_at: None,
-        }
+        Self { regime, trial_seconds_left: None, messages_used_today: None, messages_left_today: None, resets_at: None }
     }
 }

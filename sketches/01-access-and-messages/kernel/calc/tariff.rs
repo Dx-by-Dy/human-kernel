@@ -1,6 +1,6 @@
 //! Tariff numbers and calculations.
 
-use hk::{Duration, Instant};
+use hk::{Duration, Instant, rule};
 
 /// 72 hours of unlimited messages from email confirmation (R-TAR-1).
 const TRIAL_LENGTH: Duration = Duration::hours(72);

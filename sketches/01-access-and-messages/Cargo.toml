@@ -1,0 +1,20 @@
+[package]
+name = "prospera-sketch-kernel"
+description = "Step 1 kernel sketch of the prospera example, compiled against hk-core in step 2."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+path = "kernel/lib.rs"
+
+[dependencies]
+hk = { package = "hk-core", path = "../../framework/hk-core" }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+hk = { package = "hk-core", path = "../../framework/hk-core", features = ["testing"] }
+
+[features]
+# Observing traits for scenarios (ARCHITECTURE, 3.2). Only for dev-dependencies.
+testing = ["hk/testing"]

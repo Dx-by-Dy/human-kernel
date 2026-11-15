@@ -3,7 +3,7 @@
 //! All of them are created only in the kernel: the shell cannot request, grant or
 //! return a unit on its own.
 
-use hk::{Instant, Key, Obligation, Value, Witness};
+use hk::{Instant, Key, Obligation, Value, Witness, rule};
 
 use super::keys::{ChatSession, MessageId, User};
 use super::time::MoscowDate;
@@ -114,6 +114,24 @@ pub(crate) enum Reason {
     EmailNotConfirmed,
     /// The daily limit is used up until `resets_at` (R-TAR-7).
     DailyLimitReached { resets_at: Instant },
+}
+
+impl DenialReason {
+    /// The rejection code the client gets (R-TAR-7).
+    pub(crate) fn code(self) -> &'static str {
+        match self.0 {
+            Reason::EmailNotConfirmed => "email_not_confirmed",
+            Reason::DailyLimitReached { .. } => "daily_limit_reached",
+        }
+    }
+
+    /// When the client may try again, if the reason has such a time (R-TAR-7).
+    pub(crate) fn resets_at(self) -> Option<Instant> {
+        match self.0 {
+            Reason::EmailNotConfirmed => None,
+            Reason::DailyLimitReached { resets_at } => Some(resets_at),
+        }
+    }
 }
 
 /// A refused unit, sent back to the session.

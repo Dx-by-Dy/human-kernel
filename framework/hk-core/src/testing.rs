@@ -1,0 +1,361 @@
+//! The simulator: a deterministic driver in memory for business scenarios (D37).
+//!
+//! It runs steps the way the driver will: decision, application, effects. Entities of
+//! all machines, the outbox with routed events, timers and the clock live in one
+//! `Sim`. There is no storage, no concurrency and no real clock: the test moves time.
+//!
+//! A scenario fails by panicking, like any Rust test. The simulator panics on what the
+//! driver would refuse to commit: a malformed decision, an inconsistent log, a failed
+//! invariant, a routed event or a timer that a machine rejects.
+
+// Panicking is how the simulator fails a test.
+#![allow(clippy::panic)]
+
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec::Vec;
+use core::any::{Any, TypeId};
+
+use crate::decision::{Effect, Outcome};
+use crate::dispatch::{Dispatch, Payload, Routed, Target};
+use crate::ids::{EventUid, Id, Key};
+use crate::machine::{Declares, InconsistentLog, Input, Lifecycle, Machine};
+use crate::time::Instant;
+
+/// A named check over all states of the simulator (D41).
+type Invariant = (&'static str, fn(&Sim) -> bool);
+
+pub struct Sim {
+    now: Instant,
+    /// Source of keys, IDs and event UIDs: each is issued once.
+    last_raw: u128,
+    /// Source of the order of timers scheduled for the same instant.
+    last_timer_order: u128,
+    /// One table per machine type: `BTreeMap<M::Key, M>`.
+    tables: BTreeMap<TypeId, Box<dyn Any>>,
+    outbox: VecDeque<RoutedEvent>,
+    timers: Vec<ScheduledTimer>,
+    /// Data handed to shell executors, in order.
+    executed: Vec<Box<dyn Any>>,
+    invariants: Vec<Invariant>,
+}
+
+struct RoutedEvent {
+    /// The step time of the step that produced the event (D43).
+    produced_at: Instant,
+    routed: Box<dyn Routed>,
+}
+
+struct ScheduledTimer {
+    due: Instant,
+    order: u128,
+    timer: Box<dyn PendingTimer>,
+}
+
+/// A scheduled timer with the machine type erased.
+trait PendingTimer {
+    fn fire(self: Box<Self>, sim: &mut Sim);
+    fn as_any(&self) -> &dyn Any;
+}
+
+struct TimerOf<M: Machine> {
+    key: M::Key,
+    timer: M::Timer,
+}
+
+impl<M> PendingTimer for TimerOf<M>
+where
+    M: Lifecycle + Dispatch,
+    M::Event: Declares<Facts = ()>,
+{
+    fn fire(self: Box<Self>, sim: &mut Sim) {
+        sim.step_without_sender::<M>(self.key, M::fired(self.timer), "a timer firing");
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl Sim {
+    pub fn starting_at(now: Instant) -> Self {
+        Self {
+            now,
+            last_raw: 0,
+            last_timer_order: 0,
+            tables: BTreeMap::new(),
+            outbox: VecDeque::new(),
+            timers: Vec::new(),
+            executed: Vec::new(),
+            invariants: Vec::new(),
+        }
+    }
+
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// A key no other entity has.
+    pub fn new_key<T>(&mut self) -> Key<T> {
+        Key::from_raw(self.next_raw())
+    }
+
+    /// An ID nothing else has.
+    pub fn new_id<T>(&mut self) -> Id<T> {
+        Id::from_raw(self.next_raw())
+    }
+
+    /// Runs one step for an event the shell sends directly, at the current time.
+    /// Routed events it produces stay in the outbox until `deliver_all`.
+    pub fn send<M>(&mut self, to: M::Key, event: M::Event) -> Result<(), M::Rejection>
+    where
+        M: Lifecycle + Dispatch,
+        M::Event: Declares<Facts = ()>,
+    {
+        let result = self.step::<M>(to, event);
+        if self.outbox.is_empty() {
+            self.check_invariants();
+        }
+        result
+    }
+
+    /// Like `send`, and fails the test if the event is rejected.
+    pub fn accept<M>(&mut self, to: M::Key, event: M::Event)
+    where
+        M: Lifecycle + Dispatch,
+        M::Event: Declares<Facts = ()>,
+    {
+        if self.send::<M>(to, event).is_err() {
+            panic!("the event was rejected");
+        }
+    }
+
+    /// Delivers routed events until none are left, including those that deliveries
+    /// produce. Before each delivery, timers due at or before the step time that
+    /// produced the event fire first (D43).
+    pub fn deliver_all(&mut self) {
+        while let Some(next) = self.outbox.pop_front() {
+            self.fire_timers_due(next.produced_at);
+            next.routed.deliver(self);
+        }
+        self.check_invariants();
+    }
+
+    /// Moves the clock to `at`. Due timers fire in order of their time, each at its own
+    /// time, and what they produce is delivered before the next one fires.
+    pub fn advance_to(&mut self, at: Instant) {
+        while let Some(next) = self.take_next_timer(at) {
+            if next.due > self.now {
+                self.now = next.due;
+            }
+            next.timer.fire(self);
+            self.deliver_all();
+        }
+        if at > self.now {
+            self.now = at;
+        }
+        self.check_invariants();
+    }
+
+    /// The state of one entity, if it exists.
+    pub fn state<M: Lifecycle>(&self, key: M::Key) -> Option<&M> {
+        self.table::<M>().and_then(|table| table.get(&key))
+    }
+
+    /// All entities of one machine, in key order.
+    pub fn all<M: Lifecycle>(&self) -> Vec<(M::Key, &M)> {
+        self.table::<M>().map(|table| table.iter().map(|(key, state)| (*key, state)).collect()).unwrap_or_default()
+    }
+
+    /// Data handed to shell executors of this payload type so far, in order.
+    pub fn executed<P: Payload>(&self) -> Vec<&P> {
+        self.executed.iter().filter_map(|payload| payload.downcast_ref::<P>()).collect()
+    }
+
+    /// A check over all states (D41). It runs whenever no routed events are left in the
+    /// outbox; a failure fails the test with `name`.
+    pub fn invariant(&mut self, name: &'static str, holds: fn(&Sim) -> bool) {
+        self.invariants.push((name, holds));
+        self.check_invariants();
+    }
+
+    // ---- steps ----------------------------------------------------------------------
+
+    pub(crate) fn deliver_routed<M>(&mut self, to: M::Key, event: M::Event)
+    where
+        M: Lifecycle + Dispatch,
+        M::Event: Declares<Facts = ()>,
+    {
+        self.step_without_sender::<M>(to, event, "a routed event");
+    }
+
+    /// A step for an event that nobody waits for an answer to. A rejection would go
+    /// nowhere, so the simulator treats it as an error of the kernel.
+    fn step_without_sender<M>(&mut self, to: M::Key, event: M::Event, what: &str)
+    where
+        M: Lifecycle + Dispatch,
+        M::Event: Declares<Facts = ()>,
+    {
+        if self.step::<M>(to, event).is_err() {
+            panic!("{what} was rejected, but it has no sender to get the rejection");
+        }
+    }
+
+    fn step<M>(&mut self, key: M::Key, event: M::Event) -> Result<(), M::Rejection>
+    where
+        M: Lifecycle + Dispatch,
+        M::Event: Declares<Facts = ()>,
+    {
+        let input = Input { uid: EventUid::from_raw(self.next_raw()), key, event, facts: (), now: self.now };
+        let current = self.table_mut::<M>().remove(&key);
+        let decision = match &current {
+            None => M::decide_new(input),
+            Some(state) => state.decide(input),
+        };
+        let (outcome, effects) = match decision.into_parts() {
+            Ok(parts) => parts,
+            Err(malformed) => panic!("malformed decision: {malformed:?}"),
+        };
+
+        let (next, result) = match outcome {
+            Outcome::Record(change) => {
+                let applied = match current {
+                    None => M::created(change),
+                    Some(state) => state.evolve(change),
+                };
+                match applied {
+                    Ok(state) => (Some(state), Ok(())),
+                    Err(InconsistentLog) => panic!("inconsistent log: the recorded change does not fit the state"),
+                }
+            }
+            Outcome::NoChange | Outcome::Ignore => (current, Ok(())),
+            Outcome::Reject(reason) => (current, Err(reason)),
+        };
+        if let Some(state) = next {
+            self.table_mut::<M>().insert(key, state);
+        }
+
+        for effect in effects {
+            match effect {
+                Effect::Emit(command) => self.dispatch::<M>(command),
+                Effect::Schedule(timer, at) => self.schedule::<M>(key, timer, at),
+                Effect::Cancel(timer) => self.cancel::<M>(key, timer),
+            }
+        }
+        result
+    }
+
+    fn dispatch<M: Dispatch>(&mut self, command: M::Command) {
+        match M::dispatch(command).0 {
+            Target::Route(routed) => self.outbox.push_back(RoutedEvent { produced_at: self.now, routed }),
+            Target::Execute(payload) => self.executed.push(payload),
+        }
+    }
+
+    // ---- timers ---------------------------------------------------------------------
+
+    fn schedule<M>(&mut self, key: M::Key, timer: M::Timer, due: Instant)
+    where
+        M: Lifecycle + Dispatch,
+        M::Event: Declares<Facts = ()>,
+    {
+        self.cancel::<M>(key, timer);
+        self.last_timer_order = self.last_timer_order.saturating_add(1);
+        let order = self.last_timer_order;
+        self.timers.push(ScheduledTimer { due, order, timer: Box::new(TimerOf::<M> { key, timer }) });
+    }
+
+    fn cancel<M: Machine>(&mut self, key: M::Key, timer: M::Timer) {
+        self.timers.retain(|scheduled| {
+            let same = scheduled.timer.as_any().downcast_ref::<TimerOf<M>>();
+            !same.is_some_and(|same| same.key == key && same.timer == timer)
+        });
+    }
+
+    fn fire_timers_due(&mut self, up_to: Instant) {
+        while let Some(next) = self.take_next_timer(up_to) {
+            next.timer.fire(self);
+        }
+    }
+
+    /// The earliest timer due at or before `up_to`; of two at the same time, the one
+    /// scheduled first.
+    fn take_next_timer(&mut self, up_to: Instant) -> Option<ScheduledTimer> {
+        let position = self
+            .timers
+            .iter()
+            .enumerate()
+            .filter(|(_, scheduled)| scheduled.due <= up_to)
+            .min_by_key(|(_, scheduled)| (scheduled.due, scheduled.order))
+            .map(|(position, _)| position)?;
+        Some(self.timers.swap_remove(position))
+    }
+
+    // ---- tables and checks ----------------------------------------------------------
+
+    fn next_raw(&mut self) -> u128 {
+        self.last_raw = self.last_raw.saturating_add(1);
+        self.last_raw
+    }
+
+    fn table<M: Machine>(&self) -> Option<&BTreeMap<M::Key, M>> {
+        self.tables.get(&TypeId::of::<M>()).and_then(|table| table.downcast_ref())
+    }
+
+    fn table_mut<M: Machine>(&mut self) -> &mut BTreeMap<M::Key, M> {
+        let table = self.tables.entry(TypeId::of::<M>()).or_insert_with(|| Box::new(BTreeMap::<M::Key, M>::new()));
+        match table.downcast_mut() {
+            Some(table) => table,
+            None => panic!("the table of a machine has another type: tables are keyed by type"),
+        }
+    }
+
+    fn check_invariants(&self) {
+        for (name, holds) in &self.invariants {
+            if !holds(self) {
+                panic!("invariant failed: {name}");
+            }
+        }
+    }
+}
+
+/// An instant from a local time with a fixed offset: `local("2026-11-20 10:00", 3)` is
+/// 10:00 at UTC+03:00. Fails the test on a malformed time.
+pub fn local(time: &str, offset_hours: i64) -> Instant {
+    match parse_local_seconds(time) {
+        Some(seconds) => Instant::from_seconds(seconds.saturating_sub(offset_hours.saturating_mul(3600))),
+        None => panic!("expected a time like \"2026-11-20 10:00\", got {time:?}"),
+    }
+}
+
+// Calendar numbers from a test literal are small, so plain arithmetic cannot overflow.
+#[allow(clippy::arithmetic_side_effects)]
+fn parse_local_seconds(time: &str) -> Option<i64> {
+    let (date, clock) = time.split_once(' ')?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    let (hour, minute) = clock.split_once(':')?;
+    let hour: i64 = hour.parse().ok()?;
+    let minute: i64 = minute.parse().ok()?;
+    let valid = parts.next().is_none()
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && (0..=23).contains(&hour)
+        && (0..=59).contains(&minute);
+    valid.then(|| days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60)
+}
+
+/// Days from 1970-01-01 to a date of the proleptic Gregorian calendar
+/// (Howard Hinnant's `days_from_civil`).
+#[allow(clippy::arithmetic_side_effects)]
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let month_from_march = (month + 9) % 12;
+    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}

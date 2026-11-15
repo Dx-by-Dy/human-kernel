@@ -1,0 +1,9 @@
+[package]
+name = "hk-macros"
+description = "Marker attributes of human-kernel. They generate nothing: hk-check reads them."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true

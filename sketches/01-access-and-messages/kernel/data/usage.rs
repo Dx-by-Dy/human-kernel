@@ -1,7 +1,7 @@
 //! The daily limit counter (R-TAR-2, R-TAR-5).
 
 use alloc::vec::Vec;
-use hk::Value;
+use hk::{Value, rule};
 
 use super::keys::MessageId;
 use super::time::MoscowDate;
@@ -47,8 +47,8 @@ impl DailyUsage {
         self.messages.contains(&message)
     }
 
-    /// Messages whose units are in the counter, for scenario checks.
-    #[cfg(any(test, feature = "testing"))]
+    /// Messages whose units are in the counter, for the scenario invariant (D41).
+    #[cfg(test)]
     pub(crate) fn counted(&self) -> &[MessageId] {
         &self.messages
     }

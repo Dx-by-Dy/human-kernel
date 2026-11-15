@@ -3,7 +3,7 @@
 
 mod world;
 
-use world::{failed, limit_reached_until, rejected, World};
+use world::{World, failed, limit_reached_until, rejected};
 
 #[test]
 fn r_tar_1_trial_messages_are_unlimited_and_not_counted() {

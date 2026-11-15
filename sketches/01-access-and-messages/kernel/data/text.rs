@@ -4,7 +4,7 @@
 //! their codecs.
 
 use alloc::string::String;
-use hk::Value;
+use hk::{Value, rule};
 use serde::{Serialize, Serializer};
 
 /// The text of a user message: 1 to 4000 characters (R-CHAT-4).
