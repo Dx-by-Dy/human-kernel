@@ -33,7 +33,7 @@ Do not build any of the following:
 
 ### Accounts
 
-- **R-ACC-1.** Registration takes an email, a password and a consent flag for personal data processing. Without consent the registration is rejected. The consent record stores the consent document version and the acceptance instant. The current consent document version is `2026-11-01`. **[A: version value]**
+- **R-ACC-1.** Registration takes an email, a password and a consent flag for personal data processing. Without consent the registration is rejected. The consent record stores the consent document version and the acceptance instant. The current consent document version is `2026-11-01`. **[A: version value]** Before registration the user is told that admins can read the messages of their sessions, both theirs and the coach's (R-ADM-3); the consent covers this notice.
 - **R-ACC-2.** The email is normalized by trimming whitespace and lowercasing. Two accounts cannot have the same normalized email. **[A]**
 - **R-ACC-3.** A password has 8 to 128 characters. **[A]**
 - **R-ACC-4.** A new account is `unconfirmed`. A confirmation email with a single-use token is sent. The token is valid for 24 hours. **[A: 24 hours]** Confirming with a valid token makes the account `confirmed`. An expired or used token is rejected.
@@ -59,11 +59,12 @@ The user's access to the coach is defined by one of three regimes: trial, subscr
 - **R-TAR-5.** A message reserves one unit of the daily limit when it is accepted. The unit is released if the message is classified as a crisis (R-CHAT-5) or the coach fails to reply (R-CHAT-6). A released unit goes back to the day it was reserved on. If that day has already ended, the release has no effect on the new day. **[A]**
 - **R-TAR-6.** The limit holds under concurrency: if a user has 9 units used and sends two messages at the same time, exactly one is accepted.
 - **R-TAR-7.** When the limit is exhausted, a message is rejected with reason `daily_limit_reached` and the next reset instant.
+- **R-TAR-8.** When a subscription ends, the free counter starts empty for the rest of that day: neither messages sent under the subscription nor free messages sent before it count.
 
 ### Subscription
 
 - **R-SUB-1.** The subscription gives unlimited messages for a monthly period. Its states: `none`, `pending_payment`, `active`, `cancelling`, `past_due`, `expired`. `expired` behaves like `none` for access and for starting a new subscription.
-- **R-SUB-2.** Checkout: from `none` or `expired` the user starts a checkout. The service creates a payment for 24900 kopecks at the payment provider, and the subscription becomes `pending_payment`. Starting a checkout in `pending_payment` returns the existing payment. Starting it in `active`, `cancelling` or `past_due` is rejected.
+- **R-SUB-2.** Checkout requires a confirmed email; without it the checkout is rejected. From `none` or `expired` the user starts a checkout. The service creates a payment for 24900 kopecks at the payment provider, and the subscription becomes `pending_payment`. Starting a checkout in `pending_payment` returns the existing payment. Starting it in `active`, `cancelling` or `past_due` is rejected.
 - **R-SUB-3.** A pending payment expires 30 minutes after creation, and the subscription returns to `none`. **[A]** If a success webhook for that payment arrives after the expiry, the payment is still accepted and the subscription is activated, because the money has been taken. **[A]**
 - **R-SUB-4.** On a success webhook for the current payment the subscription becomes `active`. The period starts at the payment instant. Subscribing during the trial ends the trial. **[A]**
 - **R-SUB-5.** A period ends on the anchor day of the next month at the same Moscow time of day as the first payment. The anchor day is the Moscow calendar day of the first payment. If the next month has no such day, the period ends on its last day. The anchor stays the same for later periods: first payment January 31 → periods end February 28 (or 29), March 31, April 30. **[A]**
@@ -84,7 +85,8 @@ The user's access to the coach is defined by one of three regimes: trial, subscr
 - **R-CHAT-4.** Sending a message requires all of: the account is confirmed; the session is the user's and `open`; the session has no message waiting for a coach reply; the tariff allows it (R-TAR, R-SUB). Message length is 1 to 4000 characters. **[A: length, one message in flight]**
 - **R-CHAT-5.** Every accepted message is first checked by the risk classifier. If the result is `crisis`, the coach model is not called. The reply is the fixed help message with crisis service contacts, and the session continues. A crisis message does not use the daily limit (R-TAR-5).
 - **R-CHAT-6.** Otherwise the coach model is called with the coach context (R-CHAT-7). If the model fails, the message is marked `failed` and the reserved unit is released. The user can retry a failed message; a retry is a new acceptance and reserves a unit again.
-- **R-CHAT-7.** The coach context consists of: the profile (name, spheres, context); the goal tree (titles and progress); summaries of the user's 5 most recently closed sessions, newest first; the messages of the current session. **[A: 5 sessions]** Nothing else is sent to the model.
+- **R-CHAT-7.** The coach context consists of: the profile (name, spheres, context); the goal tree (titles and progress); summaries of the user's 5 most recently closed sessions, newest first; the messages of the current session. **[A: 5 sessions]** Nothing else is sent to the model. The messages of the current session are the user's text of every message, including crisis, rejected and failed ones, and the coach replies. The fixed crisis help message and status marks are not sent.
+- **R-CHAT-8.** The risk classifier and then the coach model each have 300 seconds to answer. A message with no answer in time is marked `failed` as in R-CHAT-6, and its unit is released. A late answer is ignored.
 
 ---
 
@@ -123,7 +125,7 @@ The user's access to the coach is defined by one of three regimes: trial, subscr
 
 - **R-ADM-1.** Only admins can use admin functions (R-COM-5).
 - **R-ADM-2.** The admin sees the user list (email, registration instant, confirmed or not, subscription state) and all feedback.
-- **R-ADM-3.** The admin cannot read users' messages, plans or goals. **[A]**
+- **R-ADM-3.** The admin can read the messages of every session: the user's messages, the coach replies and the crisis help message. The user is told about this at registration (R-ACC-1). The admin cannot read users' plans or goals. **[A: plans and goals]**
 - **R-ADM-4.** Metrics for a period of Moscow calendar dates `[from, to)`:
   - registered users: accounts registered in the period;
   - confirmed users: accounts confirmed in the period;
@@ -140,6 +142,7 @@ The user's access to the coach is defined by one of three regimes: trial, subscr
 
 - **HTTP JSON API.** Choose endpoints yourself. An error response is `{"error": {"code": "<snake_case>", "message": "<English text>"}}`. Rejection codes come from the kernel's rejection reasons.
 - **Authentication.** A bearer access token from login (R-ACC-6). Token storage and checking are infrastructure.
+- **Message IDs.** The service issues the ID of a message when it accepts the message and returns it in the response. Clients never choose message IDs.
 - **Storage.** SQLite.
 - **Language.** All program output is in English: API messages, logs, emails, the crisis help message.
 

@@ -1,0 +1,104 @@
+//! Data for the risk classifier and the coach model.
+//!
+//! Command data is transparent (D7): fields are private, getters return primitives.
+//! The shell can read it but cannot build it.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use hk::{Duration, Instant, Key, Payload, Witness};
+
+use crate::data::chat::{Chat, FeedItem, Pending};
+use crate::data::keys::{ChatSession, MessageId};
+
+/// How long the classifier, and then the coach, may take to answer (R-CHAT-8).
+const ANSWER_WAIT: Duration = Duration::seconds(300);
+
+#[rule("R-CHAT-8")]
+pub(crate) fn answer_deadline(asked_at: Instant) -> Instant {
+    asked_at.saturating_add(ANSWER_WAIT)
+}
+
+/// What the risk classifier gets: the text of one message (R-CHAT-5).
+pub struct RiskCheck {
+    session: Key<ChatSession>,
+    message: MessageId,
+    text: String,
+}
+impl Witness for RiskCheck {}
+impl Payload for RiskCheck {}
+
+impl RiskCheck {
+    pub(crate) fn new(session: Key<ChatSession>, pending: &Pending) -> Self {
+        Self { session, message: pending.id(), text: pending.text().to_plain() }
+    }
+
+    pub fn session(&self) -> Key<ChatSession> {
+        self.session
+    }
+
+    pub fn message(&self) -> MessageId {
+        self.message
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// What the coach model gets (R-CHAT-7).
+pub struct CoachPrompt {
+    session: Key<ChatSession>,
+    message: MessageId,
+    lines: Vec<PromptLine>,
+}
+impl Witness for CoachPrompt {}
+impl Payload for CoachPrompt {}
+
+pub struct PromptLine {
+    from_user: bool,
+    text: String,
+}
+
+impl CoachPrompt {
+    pub fn session(&self) -> Key<ChatSession> {
+        self.session
+    }
+
+    pub fn message(&self) -> MessageId {
+        self.message
+    }
+
+    pub fn lines(&self) -> &[PromptLine] {
+        &self.lines
+    }
+}
+
+impl PromptLine {
+    /// "user" or "coach", as the model expects.
+    pub fn role(&self) -> &'static str {
+        if self.from_user { "user" } else { "coach" }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// R-CHAT-7, in part: the messages of the current session, the new one included.
+/// The profile, the goal tree and summaries of past sessions come as facts and are
+/// not in this sketch.
+#[rule("R-CHAT-7")]
+pub(crate) fn coach_prompt(session: Key<ChatSession>, chat: &Chat, message: MessageId) -> CoachPrompt {
+    let lines = chat.feed().iter().filter_map(prompt_line).collect();
+    CoachPrompt { session, message, lines }
+}
+
+fn prompt_line(item: &FeedItem) -> Option<PromptLine> {
+    match item {
+        FeedItem::Message { text, .. } => Some(PromptLine { from_user: true, text: text.to_plain() }),
+        FeedItem::Reply { text, .. } => Some(PromptLine { from_user: false, text: text.to_plain() }),
+        // R-CHAT-7: the user's text of every message, a crisis one included, stays in
+        // later prompts as a Message entry; crisis help and status marks are not sent.
+        FeedItem::CrisisHelp { .. } | FeedItem::Rejected { .. } | FeedItem::Failed { .. } => None,
+    }
+}
