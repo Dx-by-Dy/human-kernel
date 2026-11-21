@@ -1,6 +1,6 @@
-//! Scenarios of this sketch, against the imagined additions to `Sim` (api.rs).
-//! R-SUB-9 needs the subscription machine to see where a webhook goes; it is not in
-//! this sketch, so only the unknown payment ID is shown.
+//! Scenarios of accounts, the session list and payment records. The subscription
+//! machine is not in this sketch; a stand-in keeps the notices it receives, so a
+//! scenario can see what reaches it (R-SUB-9).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -11,11 +11,14 @@ use crate::contracts::session_list::session_list;
 use crate::data::account::{Email, PasswordHash, Registration, RegistrationError};
 use crate::data::chat::Sphere;
 use crate::data::keys::{ChatSession, User};
-use crate::data::payment::{PaymentReport, ProviderPaymentId};
+use crate::data::payment::{PaymentOrder, PaymentReport, ProviderPaymentId};
+use crate::data::profile::ProfileName;
 use crate::machines::account::{Account, AccountEvent};
 use crate::machines::email_owner::{EmailOwner, EmailOwnerEvent};
 use crate::machines::payment::{Payment, PaymentEvent};
+use crate::machines::profile::{Profile, ProfileEvent};
 use crate::machines::session::{Session, State};
+use crate::machines::subscription::{self, Subscription};
 use crate::queries::sessions_of;
 
 fn msk(time: &str) -> Instant {
@@ -32,7 +35,8 @@ fn register(sim: &mut Sim, address: &str) -> Result<Key<User>, &'static str> {
     let user = sim.new_key::<User>();
     let password = PasswordHash::decode(String::from("hash"));
     let registration = Registration::decode(user, email(address), password, true, sim.now()).ok().unwrap();
-    sim.send_named::<EmailOwner>(email(address), EmailOwnerEvent::Claim(registration)).map_err(|refused| refused.code())?;
+    sim.send_named::<EmailOwner>(email(address), EmailOwnerEvent::Claim(registration))
+        .map_err(|refused| refused.code())?;
     sim.deliver_all();
     Ok(user)
 }
@@ -144,7 +148,9 @@ fn r_chat_1_a_user_cannot_open_a_session_in_someone_elses_account() {
     let anna = register(&mut sim, "anna@example.com").ok().unwrap();
     let boris = register(&mut sim, "boris@example.com").ok().unwrap();
     let session = sim.new_key::<ChatSession>();
-    assert!(sim.send::<Account>(anna, AccountEvent::CreateSession { actor: boris, session, sphere: general() }).is_err());
+    assert!(
+        sim.send::<Account>(anna, AccountEvent::CreateSession { actor: boris, session, sphere: general() }).is_err()
+    );
 }
 
 #[test]
@@ -188,7 +194,43 @@ fn r_chat_2_sessions_are_grouped_by_moscow_day_newest_first() {
 fn r_sub_9_a_webhook_for_an_unknown_payment_id_is_ignored() {
     let mut sim = Sim::starting_at(msk("2026-11-20 10:00"));
     let unknown = ProviderPaymentId::decode(String::from("pay_unknown"));
-    let report = PaymentReport::succeeded(unknown.clone(), 24_900);
+    let report = PaymentReport::for_scenario(unknown.clone());
     sim.accept_named::<Payment>(unknown.clone(), PaymentEvent::Reported(report));
+    sim.deliver_all();
     assert!(sim.state_named::<Payment>(&unknown).is_none());
+}
+
+#[test]
+fn r_sub_9_a_repeated_webhook_reaches_the_subscription_once() {
+    let mut sim = Sim::starting_at(msk("2026-11-20 10:00"));
+    let anna = sim.new_key::<User>();
+    let id = ProviderPaymentId::decode(String::from("pay_1"));
+    sim.accept_named::<Payment>(id.clone(), PaymentEvent::Created(PaymentOrder::for_scenario(anna)));
+    for _ in 0..2 {
+        sim.accept_named::<Payment>(id.clone(), PaymentEvent::Reported(PaymentReport::for_scenario(id.clone())));
+        sim.deliver_all();
+    }
+    let notices = sim.state::<Subscription>(anna).map(|subscription| match &subscription.0 {
+        subscription::State::Notified(notices) => notices.len(),
+    });
+    assert_eq!(notices, Some(1));
+}
+
+// ---- profile ----------------------------------------------------------------------
+
+#[test]
+fn r_prf_1_a_name_has_1_to_50_characters() {
+    assert!(ProfileName::decode(String::new()).is_err());
+    assert!(ProfileName::decode("я".repeat(50)).is_ok());
+    assert!(ProfileName::decode("я".repeat(51)).is_err());
+}
+
+#[test]
+fn r_prf_1_only_the_user_edits_their_profile() {
+    let mut sim = Sim::starting_at(msk("2026-11-20 10:00"));
+    let anna = sim.new_key::<User>();
+    let boris = sim.new_key::<User>();
+    let name = ProfileName::decode(String::from("Boris")).ok().unwrap();
+    assert!(sim.send::<Profile>(anna, ProfileEvent::Rename { actor: boris, name }).is_err());
+    assert!(sim.state::<Profile>(anna).is_none());
 }

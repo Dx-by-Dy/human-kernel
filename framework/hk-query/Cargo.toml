@@ -1,0 +1,13 @@
+[package]
+name = "hk-query"
+description = "Queries of human-kernel: a lookup in one collection by equality of one column (D48)."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hk-core = { path = "../hk-core" }
+
+[dev-dependencies]
+hk-core = { path = "../hk-core", features = ["testing"] }
+

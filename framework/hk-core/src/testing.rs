@@ -1,8 +1,13 @@
 //! The simulator: a deterministic driver in memory for business scenarios (D37).
 //!
 //! It runs steps the way the driver will: decision, application, effects. Entities of
-//! all machines, the outbox with routed events, timers and the clock live in one
-//! `Sim`. There is no storage, no concurrency and no real clock: the test moves time.
+//! all machines, the names of named entities, the outbox with routed events, timers and
+//! the clock live in one `Sim`. There is no storage, no concurrency and no real clock:
+//! the test moves time.
+//!
+//! Keys, IDs and event UIDs are issued in a pseudo-random order with a fixed seed
+//! (D49): unique and the same in every run, but key order is not issue order. So a
+//! kernel that takes key order for creation order fails its scenarios.
 //!
 //! A scenario fails by panicking, like any Rust test. The simulator panics on what the
 //! driver would refuse to commit: a malformed decision, an inconsistent log, a failed
@@ -16,10 +21,14 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::any::{Any, TypeId};
 
+use serde::Serialize;
+
 use crate::decision::{Effect, Outcome};
 use crate::dispatch::{Dispatch, Payload, Routed, Target};
+use crate::facts::{FactQuery, Memory};
+use crate::ids::sealed::FromRaw;
 use crate::ids::{EventUid, Id, Key};
-use crate::machine::{Declares, InconsistentLog, Input, Lifecycle, Machine};
+use crate::machine::{InconsistentLog, Input, Lifecycle, Machine, Named};
 use crate::time::Instant;
 
 /// A named check over all states of the simulator (D41).
@@ -27,8 +36,11 @@ type Invariant = (&'static str, fn(&Sim) -> bool);
 
 pub struct Sim {
     now: Instant,
-    /// Source of keys, IDs and event UIDs: each is issued once.
-    last_raw: u128,
+    /// How many keys, IDs and event UIDs were issued. Each gets a distinct raw number,
+    /// a permutation of this count (`scramble`).
+    issued: u128,
+    /// The key of each name of a named entity, per machine type (D51).
+    names: BTreeMap<(TypeId, Vec<u8>), u128>,
     /// Source of the order of timers scheduled for the same instant.
     last_timer_order: u128,
     /// One table per machine type: `BTreeMap<M::Key, M>`.
@@ -66,7 +78,6 @@ struct TimerOf<M: Machine> {
 impl<M> PendingTimer for TimerOf<M>
 where
     M: Lifecycle + Dispatch,
-    M::Event: Declares<Facts = ()>,
 {
     fn fire(self: Box<Self>, sim: &mut Sim) {
         sim.step_without_sender::<M>(self.key, M::fired(self.timer), "a timer firing");
@@ -81,7 +92,8 @@ impl Sim {
     pub fn starting_at(now: Instant) -> Self {
         Self {
             now,
-            last_raw: 0,
+            issued: 0,
+            names: BTreeMap::new(),
             last_timer_order: 0,
             tables: BTreeMap::new(),
             outbox: VecDeque::new(),
@@ -110,7 +122,6 @@ impl Sim {
     pub fn send<M>(&mut self, to: M::Key, event: M::Event) -> Result<(), M::Rejection>
     where
         M: Lifecycle + Dispatch,
-        M::Event: Declares<Facts = ()>,
     {
         let result = self.step::<M>(to, event);
         if self.outbox.is_empty() {
@@ -123,9 +134,27 @@ impl Sim {
     pub fn accept<M>(&mut self, to: M::Key, event: M::Event)
     where
         M: Lifecycle + Dispatch,
-        M::Event: Declares<Facts = ()>,
     {
         if self.send::<M>(to, event).is_err() {
+            panic!("the event was rejected");
+        }
+    }
+
+    /// `send` for the named entity with this name (D51).
+    pub fn send_named<M>(&mut self, name: M::Name, event: M::Event) -> Result<(), M::Rejection>
+    where
+        M: Named + Lifecycle + Dispatch,
+    {
+        let key = self.key_of_name::<M>(&name);
+        self.send::<M>(key, event)
+    }
+
+    /// `accept` for the named entity with this name.
+    pub fn accept_named<M>(&mut self, name: M::Name, event: M::Event)
+    where
+        M: Named + Lifecycle + Dispatch,
+    {
+        if self.send_named::<M>(name, event).is_err() {
             panic!("the event was rejected");
         }
     }
@@ -162,9 +191,21 @@ impl Sim {
         self.table::<M>().and_then(|table| table.get(&key))
     }
 
+    /// The state of the named entity with this name, if it exists.
+    pub fn state_named<M: Named + Lifecycle>(&self, name: &M::Name) -> Option<&M> {
+        let raw = self.names.get(&(TypeId::of::<M>(), Self::bytes_of(name)))?;
+        self.state::<M>(M::Key::from_raw(*raw))
+    }
+
     /// All entities of one machine, in key order.
     pub fn all<M: Lifecycle>(&self) -> Vec<(M::Key, &M)> {
-        self.table::<M>().map(|table| table.iter().map(|(key, state)| (*key, state)).collect()).unwrap_or_default()
+        Memory::new(&self.tables).all::<M>()
+    }
+
+    /// The reference answer to a query over the current states (D16): what a contract
+    /// gets in a scenario. Facts of a step are answered the same way.
+    pub fn answer<Q: FactQuery>(&self, query: Q) -> Q::Answer {
+        query.answer_in(&Memory::new(&self.tables))
     }
 
     /// Data handed to shell executors of this payload type so far, in order.
@@ -184,9 +225,38 @@ impl Sim {
     pub(crate) fn deliver_routed<M>(&mut self, to: M::Key, event: M::Event)
     where
         M: Lifecycle + Dispatch,
-        M::Event: Declares<Facts = ()>,
     {
         self.step_without_sender::<M>(to, event, "a routed event");
+    }
+
+    pub(crate) fn deliver_named<M>(&mut self, to: M::Name, event: M::Event)
+    where
+        M: Named + Lifecycle + Dispatch,
+    {
+        let key = self.key_of_name::<M>(&to);
+        self.step_without_sender::<M>(key, event, "a routed event");
+    }
+
+    /// The key of a name; the first time a name is seen, a new key (D51).
+    fn key_of_name<M: Named>(&mut self, name: &M::Name) -> M::Key {
+        let name = (TypeId::of::<M>(), Self::bytes_of(name));
+        let raw = match self.names.get(&name) {
+            Some(raw) => *raw,
+            None => {
+                let raw = self.next_raw();
+                self.names.insert(name, raw);
+                raw
+            }
+        };
+        M::Key::from_raw(raw)
+    }
+
+    /// The bytes that identify a name (D51): its `postcard` form (D57).
+    fn bytes_of<N: Serialize>(name: &N) -> Vec<u8> {
+        match postcard::to_allocvec(name) {
+            Ok(bytes) => bytes,
+            Err(error) => panic!("a name failed to serialize: {error}"),
+        }
     }
 
     /// A step for an event that nobody waits for an answer to. A rejection would go
@@ -194,7 +264,6 @@ impl Sim {
     fn step_without_sender<M>(&mut self, to: M::Key, event: M::Event, what: &str)
     where
         M: Lifecycle + Dispatch,
-        M::Event: Declares<Facts = ()>,
     {
         if self.step::<M>(to, event).is_err() {
             panic!("{what} was rejected, but it has no sender to get the rejection");
@@ -204,9 +273,10 @@ impl Sim {
     fn step<M>(&mut self, key: M::Key, event: M::Event) -> Result<(), M::Rejection>
     where
         M: Lifecycle + Dispatch,
-        M::Event: Declares<Facts = ()>,
     {
-        let input = Input { uid: EventUid::from_raw(self.next_raw()), key, event, facts: (), now: self.now };
+        // Facts are answered before the step, over the states as they are now (D31).
+        let facts = M::needs(&key, &event).answer_in(&Memory::new(&self.tables));
+        let input = Input { uid: EventUid::from_raw(self.next_raw()), key, event, facts, now: self.now };
         let current = self.table_mut::<M>().remove(&key);
         let decision = match &current {
             None => M::decide_new(input),
@@ -257,7 +327,6 @@ impl Sim {
     fn schedule<M>(&mut self, key: M::Key, timer: M::Timer, due: Instant)
     where
         M: Lifecycle + Dispatch,
-        M::Event: Declares<Facts = ()>,
     {
         self.cancel::<M>(key, timer);
         self.last_timer_order = self.last_timer_order.saturating_add(1);
@@ -294,8 +363,8 @@ impl Sim {
     // ---- tables and checks ----------------------------------------------------------
 
     fn next_raw(&mut self) -> u128 {
-        self.last_raw = self.last_raw.saturating_add(1);
-        self.last_raw
+        self.issued = self.issued.saturating_add(1);
+        scramble(self.issued)
     }
 
     fn table<M: Machine>(&self) -> Option<&BTreeMap<M::Key, M>> {
@@ -317,6 +386,21 @@ impl Sim {
             }
         }
     }
+}
+
+/// A fixed permutation of `u128` (D49): distinct counts give distinct numbers, in an
+/// order unrelated to the count. Each step is a bijection: xor with a constant, an
+/// xor-shift, and a multiplication by an odd constant modulo 2^128.
+fn scramble(count: u128) -> u128 {
+    const SEED: u128 = 0x6a09_e667_f3bc_c908_b2fb_1366_ea95_7d3e;
+    const ODD_1: u128 = 0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835;
+    const ODD_2: u128 = 0xbf58_476d_1ce4_e5b9_94d0_49bb_1331_11eb;
+    let mut x = count ^ SEED;
+    x ^= x >> 67;
+    x = x.wrapping_mul(ODD_1);
+    x ^= x >> 59;
+    x = x.wrapping_mul(ODD_2);
+    x ^ (x >> 64)
 }
 
 /// An instant from a local time with a fixed offset: `local("2026-11-20 10:00", 3)` is

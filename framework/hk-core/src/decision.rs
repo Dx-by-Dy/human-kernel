@@ -72,6 +72,14 @@ impl<M: Machine> Decision<M> {
         self
     }
 
+    /// Sends one command per item, in order. For a fan-out whose size the decision does
+    /// not know in advance, such as one command per child a parent keeps (D52). An empty
+    /// list adds nothing, so `no_change().emit_each(nothing)` is malformed.
+    pub fn emit_each(mut self, commands: impl IntoIterator<Item = M::Command>) -> Self {
+        self.effects.extend(commands.into_iter().map(Effect::Emit));
+        self
+    }
+
     /// Schedules a timer of this entity. A timer with the same name is replaced.
     pub fn schedule(mut self, timer: M::Timer, at: Instant) -> Self {
         self.effects.push(Effect::Schedule(timer, at));

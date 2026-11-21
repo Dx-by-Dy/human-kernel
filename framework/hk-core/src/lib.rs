@@ -3,9 +3,12 @@
 //! A kernel crate depends on this one and nothing else from the framework. It gives:
 //!
 //! - type classes of kernel types: [`Value`], [`Witness`], [`Obligation`], [`Identity`];
-//! - identifiers issued by the driver: [`Key`], [`Id`], [`EventUid`];
+//! - identifiers issued by the driver: [`Key`], [`Id`], [`EventUid`], and [`EntityKey`],
+//!   what the key of an entity is;
 //! - time as an input: [`Instant`], [`Duration`];
-//! - machines: [`Machine`], [`Declares`], [`Input`], [`Lifecycle`];
+//! - machines: [`Machine`], [`Input`], [`Lifecycle`], named entities [`Named`] and the
+//!   empty type [`Never`];
+//! - facts: [`Needs`] and [`Facts`], with [`FactQuery`] and [`Memory`] for `hk-query`;
 //! - decisions: [`record`], [`no_change`], [`ignore`], [`reject`] and [`Decision`];
 //! - where commands go: [`Dispatch`], [`Outgoing`], [`Payload`];
 //! - marker attributes [`rule`] and [`guard`], which generate nothing;
@@ -33,6 +36,7 @@ extern crate alloc;
 mod class;
 mod decision;
 mod dispatch;
+mod facts;
 mod ids;
 mod machine;
 mod time;
@@ -46,7 +50,8 @@ pub mod __driver;
 pub use class::{Identity, Obligation, Value, Witness};
 pub use decision::{Decision, MalformedDecision, ignore, no_change, record, reject};
 pub use dispatch::{Dispatch, Outgoing, Payload};
+pub use facts::{FactQuery, Facts, Memory, Needs};
 pub use hk_macros::{guard, rule};
-pub use ids::{EventUid, Id, Key};
-pub use machine::{Declares, InconsistentLog, Input, Lifecycle, Machine};
+pub use ids::{EntityKey, EventUid, Id, Key};
+pub use machine::{InconsistentLog, Input, Lifecycle, Machine, Named, Never};
 pub use time::{Duration, Instant};

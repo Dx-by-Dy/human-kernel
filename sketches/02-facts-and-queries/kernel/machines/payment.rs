@@ -5,7 +5,7 @@
 //! to find the payment, and two copies of one webhook are steps of one entity.
 //!
 //! ```text
-//!   (absent) --Created--> Pending --Reported--> Reported --Reported--> ignored
+//!   (absent) --Created--> Pending --Reported--> Notified --Reported--> ignored
 //!   (absent) --Reported--> ignored: unknown payment ID (QUESTION-4)
 //! ```
 
@@ -22,7 +22,7 @@ pub(crate) enum State {
     /// Created at the provider, no webhook yet.
     Pending(PaymentOrder),
     /// A webhook was passed on. Later ones are repeats.
-    Reported,
+    Notified,
 }
 use State::*;
 
@@ -77,11 +77,11 @@ impl Lifecycle for Payment {
     fn decide(&self, input: Input<Self>) -> Decision<Self> {
         match (&self.0, input.event) {
             // The executor may report the same payment twice: delivery is at least once.
-            (Pending(_) | Reported, Created(_)) => ignore(),
+            (Pending(_) | Notified, Created(_)) => ignore(),
             // R-SUB-9: the first webhook goes to the payer's subscription, which judges it.
             (Pending(order), Reported(report)) => record(Passed).emit(Notify(PaymentNotice::new(order, report))),
             // R-SUB-9: a repeated webhook for a processed payment is ignored.
-            (Reported, Reported(_)) => ignore(),
+            (Notified, Reported(_)) => ignore(),
         }
     }
 
@@ -94,7 +94,7 @@ impl Lifecycle for Payment {
 
     fn evolve(self, change: PaymentChange) -> Result<Self, InconsistentLog> {
         let next = match (self.0, change) {
-            (Pending(_), Passed) => Reported,
+            (Pending(_), Passed) => Notified,
             _ => return Err(InconsistentLog),
         };
         Ok(Payment(next))
@@ -104,7 +104,9 @@ impl Lifecycle for Payment {
 impl Dispatch for Payment {
     fn dispatch(command: PaymentCommand) -> Outgoing {
         match command {
-            Notify(notice) => Outgoing::route::<Subscription>(notice.payer(), SubscriptionEvent::PaymentReported(notice)),
+            Notify(notice) => {
+                Outgoing::route::<Subscription>(notice.payer(), SubscriptionEvent::PaymentReported(notice))
+            }
         }
     }
 }

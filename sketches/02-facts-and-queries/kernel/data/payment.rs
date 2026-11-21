@@ -35,6 +35,14 @@ pub struct PaymentOrder {
 }
 impl Witness for PaymentOrder {}
 
+impl PaymentOrder {
+    /// A checkout for scenarios; the real one is built by the subscription machine.
+    #[cfg(test)]
+    pub(crate) fn for_scenario(payer: Key<User>) -> Self {
+        Self { payer }
+    }
+}
+
 /// What a webhook says: status, amount, currency. The adapter turns the webhook into
 /// it one to one, without conditions (ARCHITECTURE, section 4); the subscription
 /// machine judges it (R-SUB-4, R-SUB-10, R-SUB-13).
@@ -49,10 +57,10 @@ impl PaymentReport {
         &self.id
     }
 
-    /// A success webhook for scenarios; the real one is decoded from the webhook body.
+    /// A webhook for scenarios; the real one is decoded from the webhook body, with
+    /// its status and amount, which the sketch does not show.
     #[cfg(test)]
-    pub(crate) fn succeeded(id: ProviderPaymentId, kopecks: i64) -> Self {
-        // status and amount are not shown in the sketch
+    pub(crate) fn for_scenario(id: ProviderPaymentId) -> Self {
         Self { id }
     }
 }
@@ -61,6 +69,9 @@ impl PaymentReport {
 /// A witness, so the shell cannot activate a subscription on its own.
 pub struct PaymentNotice {
     payer: Key<User>,
+    // Judged by the subscription machine (R-SUB-4, R-SUB-10, R-SUB-13), which is not in
+    // this sketch; its stand-in only keeps notices.
+    #[allow(dead_code)]
     report: PaymentReport,
 }
 impl Witness for PaymentNotice {}

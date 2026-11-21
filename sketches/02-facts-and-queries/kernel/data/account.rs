@@ -45,6 +45,8 @@ impl Serialize for Email {
 /// A password hash. The shell hashes and checks passwords: that is infrastructure,
 /// like checking an access token. The kernel only keeps the hash.
 #[derive(Clone)]
+// Read by login (R-ACC-6), which is not in this sketch.
+#[allow(dead_code)]
 pub struct PasswordHash(String);
 impl Value for PasswordHash {}
 
@@ -58,8 +60,10 @@ impl PasswordHash {
 /// The version of the consent document the user accepts (R-ACC-1).
 const CONSENT_VERSION: &str = "2026-11-01";
 
-/// What the user agreed to and when (R-ACC-1).
+/// What the user agreed to and when (R-ACC-1). The account keeps it as the record of
+/// consent; nothing in this sketch shows it.
 #[derive(Clone)]
+#[allow(dead_code)]
 pub struct Consent {
     version: &'static str,
     accepted_at: Instant,
@@ -100,10 +104,6 @@ impl Registration {
 
     pub(crate) fn user(&self) -> Key<User> {
         self.user
-    }
-
-    pub(crate) fn email(&self) -> &Email {
-        &self.email
     }
 
     pub(crate) fn into_parts(self) -> (Email, PasswordHash, Consent) {

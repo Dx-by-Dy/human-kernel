@@ -1,0 +1,21 @@
+[package]
+name = "prospera-sketch-queries"
+description = "Step 3 kernel sketch of the prospera example: named entities, cascades and a query for a contract, on hk-core and hk-query."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+path = "kernel/lib.rs"
+
+[dependencies]
+hk = { package = "hk-core", path = "../../framework/hk-core" }
+hk-query = { path = "../../framework/hk-query" }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+hk = { package = "hk-core", path = "../../framework/hk-core", features = ["testing"] }
+
+[features]
+# Observing traits for scenarios (ARCHITECTURE, 3.2). Only for dev-dependencies.
+testing = ["hk/testing"]

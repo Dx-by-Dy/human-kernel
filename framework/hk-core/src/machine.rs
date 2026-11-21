@@ -4,17 +4,20 @@
 //! `Lifecycle` for its decisions and applications. All business rules of the machine
 //! live in `decide_new` and `decide`; `created` and `evolve` hold none.
 
-use crate::class::Identity;
+use serde::Serialize;
+
+use crate::class::{Identity, Value};
 use crate::decision::Decision;
-use crate::ids::EventUid;
+use crate::facts::{Facts, Needs};
+use crate::ids::{EntityKey, EventUid};
 use crate::time::Instant;
 
 /// The vocabulary of a machine.
 pub trait Machine: Sized + 'static {
-    /// The key of the entity the machine belongs to.
-    type Key: Identity + 'static;
+    /// The key of the entity the machine belongs to: a `Key<T>` the driver issues.
+    type Key: EntityKey + 'static;
     /// Input of the machine: what happened outside, or what an actor asks for.
-    type Event: Declares + 'static;
+    type Event: 'static;
     /// What a decision records about the state. One change per transition.
     type Change: 'static;
     /// What the machine asks others to do. Where each command goes is `Dispatch`.
@@ -26,13 +29,28 @@ pub trait Machine: Sized + 'static {
 
     /// How a fired timer comes back as an event.
     fn fired(timer: Self::Timer) -> Self::Event;
+
+    /// The queries the driver answers before a step for this event (D31, D51). Their
+    /// parameters come from the entity's key and the event, so the shell does not choose
+    /// a fact. A machine whose events need nothing does not write this method.
+    fn needs(_key: &Self::Key, _event: &Self::Event) -> Needs {
+        Needs::nothing()
+    }
 }
 
-/// An event type declares the facts it needs (D31). `()` means none.
+/// An entity addressed by a kernel value instead of a key the shell holds: the owner
+/// of a unique value, the record of an external ID (D51).
 ///
-/// Until `hk-query` exists (step 3 of D37), the simulator supports only `()`.
-pub trait Declares {
-    type Facts;
+/// The driver keeps one key per name. The first event for a name finds no entity and
+/// goes to `decide_new`; later events find it. Two names are the same name when they
+/// serialize to the same bytes (`postcard`, D57), so normalizing the value (trimming,
+/// lowercasing) is the job of its invariant. A float in a name is a mistake: `0.0` and
+/// `-0.0` are equal but serialize differently.
+///
+/// This is how a value is unique across entities (D26): every claim of the value is a
+/// step of one entity, and the driver runs its steps one at a time.
+pub trait Named: Machine {
+    type Name: Value + Serialize + 'static;
 }
 
 /// The step input: everything a decision may look at besides the state.
@@ -42,7 +60,10 @@ pub struct Input<M: Machine> {
     /// The entity the event is addressed to.
     pub key: M::Key,
     pub event: M::Event,
-    pub facts: <M::Event as Declares>::Facts,
+    /// The answers to the queries `needs` declared for this event (D56). A snapshot
+    /// taken before the step: a hard rule over several entities needs a resource entity
+    /// instead (D26).
+    pub facts: Facts,
     /// Step time: when the driver runs the step (D43). For an event the shell sends
     /// directly it is also the business time. A routed event is delivered later than it
     /// was produced, so it carries its business time inside.
@@ -69,3 +90,9 @@ pub trait Lifecycle: Machine {
 /// does not commit such a step.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct InconsistentLog;
+
+/// For a machine that has no timers or never refuses: `type Timer = Never;`,
+/// `type Rejection = Never;`. It has no values, so `fired` is `match timer {}`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Never {}
+impl Identity for Never {}

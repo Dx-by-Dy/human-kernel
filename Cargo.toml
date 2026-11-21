@@ -3,7 +3,9 @@ resolver = "3"
 members = [
     "framework/hk-core",
     "framework/hk-macros",
+    "framework/hk-query",
     "sketches/01-access-and-messages",
+    "sketches/02-facts-and-queries",
 ]
 
 [workspace.package]

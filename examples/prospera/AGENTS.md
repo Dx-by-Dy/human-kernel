@@ -115,7 +115,7 @@ impl Lifecycle for Order {
 - One exception: an arm with a guard may bind the whole state, so a check that applies in every state is written once: `(state, SendMessage { actor, .. }) if !owned_by(state, &actor) => reject(NotYourSession)`.
 - `evolve` and `created` may end with one `_ => Err(InconsistentLog)` arm.
 - A guard is only a call to a `#[guard]` function, possibly negated: `if within_limit(s, &e)` or `if !within_limit(s, &e)`. No inline expressions in guards.
-- `input` holds the event and the step time (`input.now`). For an event the shell sends directly the step time is the business time. A routed event arrives later than it was produced, so it carries its business time inside (`UnitRequest::sent_at`); use that for day boundaries and deadlines.
+- `input` holds the event, its facts and the step time (`input.now`). For an event the shell sends directly the step time is the business time. A routed event arrives later than it was produced, so it carries its business time inside (`UnitRequest::sent_at`); use that for day boundaries and deadlines.
 - A decision that changes nothing is a self-loop in one of three forms: `ignore()` (deliberately ignored), `reject(reason)` (refused; the driver returns the reason to whoever sent the event) or `no_change()` followed by effects. A bare empty decision and `no_change()` without effects are errors.
 - In `decide_new`, `no_change()` with effects sends the effects without creating the entity (for example, denying a request for a user that has no access yet).
 - The actor is part of every event. Permission checks are guards (R-ADM, sessions owned by the user).
@@ -125,7 +125,9 @@ impl Lifecycle for Order {
 ### 3.5 Event UIDs and facts
 
 - Every event has a UID. The shell assigns it. For external notifications use the external ID (for a webhook, the provider's event ID), so that a repeated delivery has the same UID and the driver drops it.
-- Decisions get no query results in this version of the framework. A rule over several entities is held by a resource entity, and a cascade by a parent that creates its children (section 3.6). Queries feed contracts only (sections 3.7, 3.8). If a rule needs a fact that cannot be held this way, stop (section 9).
+- A machine declares the queries an event needs in `Machine::needs(key, event)`; parameters come from the entity's key and the event. The driver runs them before the step and passes the answers in `input.facts`. The decision reads an answer by the same query: `input.facts.get(&query)`. Reading a query not declared for the event is a kernel error.
+- Facts are bound to the event UID and recorded, so a replayed step gets the same facts. The shell never decides which facts to fetch.
+- A fact is a snapshot taken before the step: two steps at once may both see the old answer. A hard rule over several entities is held by a resource entity, and a cascade by a parent that creates its children (section 3.6), not by a fact.
 
 ### 3.6 Entities, keys and routes
 
@@ -137,7 +139,7 @@ impl Lifecycle for Order {
 
 ### 3.7 Queries and calculations
 
-- A query is only a lookup in one collection by equality of one column, answered with rows in key order. Its answer goes to a contract, not to a decision. Counts, sums and other calculations over the answer are kernel code with checked arithmetic. If a requirement needs a query the framework cannot express, stop (section 9).
+- A query is only a lookup in one collection by equality of one column, answered with rows in key order. Its answer goes to a contract or, as a fact, to a decision (section 3.5). Counts, sums and other calculations over the answer are kernel code with checked arithmetic. If a requirement needs a query the framework cannot express, stop (section 9).
 - Calculations are pure functions from domain values to domain values (period end, progress percent, conversion). Put them in `calc/` and call them from `decide`.
 
 ### 3.8 Contracts

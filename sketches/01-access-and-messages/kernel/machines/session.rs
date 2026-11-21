@@ -79,10 +79,6 @@ pub enum SessionEvent {
 }
 use SessionEvent::*;
 
-impl hk::Declares for SessionEvent {
-    type Facts = ();
-}
-
 pub enum SessionChange {
     Created { owner: Key<User>, sphere: Sphere },
     MessageSubmitted(Pending),

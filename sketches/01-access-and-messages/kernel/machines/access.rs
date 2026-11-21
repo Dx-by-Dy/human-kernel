@@ -52,10 +52,6 @@ pub enum AccessEvent {
 }
 use AccessEvent::*;
 
-impl hk::Declares for AccessEvent {
-    type Facts = ();
-}
-
 pub enum AccessChange {
     TrialStarted {
         ends_at: Instant,

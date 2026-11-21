@@ -12,15 +12,15 @@ use serde::{Serialize, Serializer};
 
 use crate::class::Identity;
 
-/// A typed entity key: `Key<User>` and `Key<ChatSession>` do not mix. `T` is an empty
-/// enum that names the kind of entity (`pub enum User {}`).
+/// A typed entity key: `Key<Customer>` and `Key<Order>` do not mix. `T` is an empty
+/// enum that names the kind of entity (`pub enum Customer {}`).
 pub struct Key<T> {
     raw: u128,
     kind: PhantomData<fn() -> T>,
 }
 
-/// A typed identifier of something that is not an entity, such as a message inside a
-/// session: `Id<Message>`.
+/// A typed identifier of something that is not an entity, such as a line inside an
+/// order: `Id<OrderLine>`.
 pub struct Id<T> {
     raw: u128,
     kind: PhantomData<fn() -> T>,
@@ -94,8 +94,28 @@ macro_rules! typed_identifier {
 typed_identifier!(Key);
 typed_identifier!(Id);
 
+/// What the key of an entity is: a `Key<T>` the driver issues (D33, D44). Sealed, so
+/// that the framework can build a key for a machine generically, as it does for a
+/// named entity, while the shell still cannot build one.
+pub trait EntityKey: Identity + sealed::FromRaw {}
+impl<T> EntityKey for Key<T> {}
+
+pub(crate) mod sealed {
+    /// Only the framework builds keys from raw numbers. The module is private, so no
+    /// other crate can name this trait or call its method.
+    pub trait FromRaw {
+        fn from_raw(raw: u128) -> Self;
+    }
+
+    impl<T> FromRaw for super::Key<T> {
+        fn from_raw(raw: u128) -> Self {
+            super::Key::from_raw(raw)
+        }
+    }
+}
+
 /// The unique ID of an event (D31). The driver drops an event whose UID it has already
-/// processed, and binds the facts of a step to it.
+/// processed.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EventUid(u128);
 

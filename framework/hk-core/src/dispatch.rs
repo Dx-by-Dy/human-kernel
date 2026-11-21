@@ -8,7 +8,7 @@ use alloc::boxed::Box;
 use core::any::Any;
 
 use crate::class::Witness;
-use crate::machine::{Declares, Lifecycle, Machine};
+use crate::machine::{Lifecycle, Machine, Named};
 
 /// Where each command of a machine goes.
 pub trait Dispatch: Machine {
@@ -29,15 +29,15 @@ pub(crate) enum Target {
 
 impl Outgoing {
     /// An event for the entity with this key. It is delivered through the outbox as a
-    /// step of its own (D19).
-    ///
-    /// Until `hk-query` exists (step 3 of D37), routed events cannot declare facts.
-    pub fn route<M>(to: M::Key, event: M::Event) -> Self
-    where
-        M: Lifecycle + Dispatch,
-        M::Event: Declares<Facts = ()>,
-    {
+    /// step of its own (D19). Routes from one entity to another arrive in the order of
+    /// the steps that produced them (D54).
+    pub fn route<M: Lifecycle + Dispatch>(to: M::Key, event: M::Event) -> Self {
         Self(Target::Route(Box::new(RouteTo::<M> { to, event })))
+    }
+
+    /// An event for the named entity with this name (D51). Delivered like `route`.
+    pub fn route_named<M: Named + Lifecycle + Dispatch>(to: M::Name, event: M::Event) -> Self {
+        Self(Target::Route(Box::new(RouteToName::<M> { to, event })))
     }
 
     /// Data for the shell executor of this payload type.
@@ -58,13 +58,21 @@ struct RouteTo<M: Machine> {
     event: M::Event,
 }
 
-impl<M> Routed for RouteTo<M>
-where
-    M: Lifecycle + Dispatch,
-    M::Event: Declares<Facts = ()>,
-{
+impl<M: Lifecycle + Dispatch> Routed for RouteTo<M> {
     #[cfg(feature = "testing")]
     fn deliver(self: Box<Self>, sim: &mut crate::testing::Sim) {
         sim.deliver_routed::<M>(self.to, self.event);
+    }
+}
+
+struct RouteToName<M: Named> {
+    to: M::Name,
+    event: M::Event,
+}
+
+impl<M: Named + Lifecycle + Dispatch> Routed for RouteToName<M> {
+    #[cfg(feature = "testing")]
+    fn deliver(self: Box<Self>, sim: &mut crate::testing::Sim) {
+        sim.deliver_named::<M>(self.to, self.event);
     }
 }

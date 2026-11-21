@@ -26,7 +26,12 @@ use crate::machines::session::{Session, SessionEvent};
 pub struct Account(pub(crate) State);
 
 pub(crate) enum State {
-    Active { email: Email, password: PasswordHash, consent: Consent, sessions: SessionKeys },
+    Active {
+        email: Email,
+        password: PasswordHash,
+        consent: Consent,
+        sessions: SessionKeys,
+    },
     /// Nothing is kept: the address and the sessions are released (R-ACC-9).
     Deleted,
 }

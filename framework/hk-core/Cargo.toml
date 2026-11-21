@@ -7,11 +7,13 @@ publish.workspace = true
 
 [dependencies]
 hk-macros = { path = "../hk-macros" }
+# The bytes of names of named entities, for the simulator (D51, D57).
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"], optional = true }
 serde = { version = "1", default-features = false, features = ["alloc"] }
 
 [features]
 # The simulator for business scenarios. Enable it only in dev-dependencies.
-testing = []
+testing = ["dep:postcard"]
 
 [[test]]
 name = "sim"
