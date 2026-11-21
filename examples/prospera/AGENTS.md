@@ -23,7 +23,7 @@ examples/prospera/
     src/data/         # domain types, invariants, codecs
     src/machines/     # one module per machine: decide, evolve, guards, routes
     src/calc/         # pure calculations
-    src/queries/      # queries in the kernel query language
+    src/queries/      # queries of the kernel: lookups by a column
     src/contracts/    # what the kernel shows outside (section 3.8)
     src/scenarios/    # business scenario tests (section 7)
   shell/              # crate prospera-shell: HTTP, storage, adapters, wiring
@@ -138,7 +138,7 @@ impl Lifecycle for Order {
 
 ### 3.7 Queries and calculations
 
-- Queries are written only in the framework's kernel query language: filter, count and sum over one collection. If a requirement needs more, stop (section 9).
+- A query is only a lookup in one collection by equality of one column, answered with rows in key order. Counts, sums and other calculations over the answer are kernel code with checked arithmetic. If a requirement needs a query the framework cannot express, stop (section 9).
 - Calculations are pure functions from domain values to domain values (period end, progress percent, conversion). Put them in `calc/` and call them from `decide`.
 
 ### 3.8 Contracts
@@ -168,7 +168,7 @@ The shell turns the outside world into events, runs the commands it gets back, a
 
 ## 5. Framework
 
-`framework/` is provided by the human-kernel project. It contains the marker traits (`Value`, `Witness`, `Obligation`, `Identity`), the machine traits (`Machine`, `Lifecycle`, `Dispatch`), the attributes `#[guard]` and `#[rule]`, the `Decision` builders, `Key<T>` and `Id<T>`, the simulator for scenarios, the query language with its in-memory interpreter and SQLite generator, the driver with the transactional outbox and timeouts, and the check tool. Its README describes the exact API.
+`framework/` is provided by the human-kernel project. It contains the marker traits (`Value`, `Witness`, `Obligation`, `Identity`), the machine traits (`Machine`, `Lifecycle`, `Dispatch`), the attributes `#[guard]` and `#[rule]`, the `Decision` builders, `Key<T>` and `Id<T>`, the simulator for scenarios, the query layer (lookups by a column) with its in-memory reference, the driver with the transactional outbox and timeouts, and the check tool. Its README describes the exact API.
 
 Never edit `framework/`. If it is missing, does not compile, or lacks something you need, stop and write it in `QUESTIONS.md`. Do not write a replacement inside this project.
 
