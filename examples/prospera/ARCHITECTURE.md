@@ -69,7 +69,7 @@
                        failed → Open + ReleaseUnit ──▶ Access
 ```
 
-Регистрация (набросок 02), создание сессии и удаление аккаунта (D52; набросок 02 ещё показывает удаление на факте):
+Регистрация, создание сессии и удаление аккаунта (набросок 02, D52):
 
 ```text
  user ──Claim(registration)──▶ EmailOwner("anna@example.com"): absent → Taken(anna)

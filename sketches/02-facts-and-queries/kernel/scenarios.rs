@@ -15,7 +15,7 @@ use crate::data::payment::{PaymentReport, ProviderPaymentId};
 use crate::machines::account::{Account, AccountEvent};
 use crate::machines::email_owner::{EmailOwner, EmailOwnerEvent};
 use crate::machines::payment::{Payment, PaymentEvent};
-use crate::machines::session::{Session, SessionEvent};
+use crate::machines::session::{Session, State};
 use crate::queries::sessions_of;
 
 fn msk(time: &str) -> Instant {
@@ -37,10 +37,15 @@ fn register(sim: &mut Sim, address: &str) -> Result<Key<User>, &'static str> {
     Ok(user)
 }
 
+fn general() -> Sphere {
+    Sphere::decode("general").ok().unwrap()
+}
+
+/// Opens a session through the account, as the shell does, and delivers the route.
 fn open_session(sim: &mut Sim, user: Key<User>) -> Key<ChatSession> {
     let session = sim.new_key::<ChatSession>();
-    let sphere = Sphere::decode("general").ok().unwrap();
-    sim.accept::<Session>(session, SessionEvent::Create { actor: user, sphere });
+    sim.accept::<Account>(user, AccountEvent::CreateSession { actor: user, session, sphere: general() });
+    sim.deliver_all();
     session
 }
 
@@ -83,6 +88,63 @@ fn r_acc_9_deleting_an_account_deletes_its_sessions_and_frees_its_email() {
     assert!(listed(&sim, anna).is_empty());
     assert_eq!(listed(&sim, boris), [(String::from("today"), alloc::vec![kept])]);
     assert!(register(&mut sim, "Anna@example.com").is_ok());
+}
+
+#[test]
+fn r_acc_9_a_session_opened_just_before_the_deletion_is_deleted_too() {
+    let mut sim = Sim::starting_at(msk("2026-11-20 10:00"));
+    let anna = register(&mut sim, "anna@example.com").ok().unwrap();
+    open_session(&mut sim, anna);
+
+    // The account takes the new session, and the deletion comes before the session
+    // itself is created: the route that creates it is still in the outbox.
+    let late = sim.new_key::<ChatSession>();
+    sim.accept::<Account>(anna, AccountEvent::CreateSession { actor: anna, session: late, sphere: general() });
+    sim.accept::<Account>(anna, AccountEvent::Delete { actor: anna });
+    sim.deliver_all();
+
+    assert!(listed(&sim, anna).is_empty());
+    // It was created and then purged, not left behind.
+    assert!(matches!(sim.state::<Session>(late).map(|state| &state.0), Some(State::Deleted { .. })));
+}
+
+#[test]
+fn r_acc_9_a_deleted_account_opens_no_sessions() {
+    let mut sim = Sim::starting_at(msk("2026-11-20 10:00"));
+    let anna = register(&mut sim, "anna@example.com").ok().unwrap();
+    sim.accept::<Account>(anna, AccountEvent::Delete { actor: anna });
+    sim.deliver_all();
+
+    let session = sim.new_key::<ChatSession>();
+    let opened = sim.send::<Account>(anna, AccountEvent::CreateSession { actor: anna, session, sphere: general() });
+    sim.deliver_all();
+
+    assert!(opened.is_err());
+    assert!(sim.state::<Session>(session).is_none());
+}
+
+#[test]
+fn r_acc_9_a_reused_session_key_does_not_let_another_account_delete_the_session() {
+    let mut sim = Sim::starting_at(msk("2026-11-20 10:00"));
+    let anna = register(&mut sim, "anna@example.com").ok().unwrap();
+    let boris = register(&mut sim, "boris@example.com").ok().unwrap();
+    let annas = open_session(&mut sim, anna);
+
+    // The shell puts the key of Anna's session into Boris's request (README, finding 14).
+    sim.accept::<Account>(boris, AccountEvent::CreateSession { actor: boris, session: annas, sphere: general() });
+    sim.accept::<Account>(boris, AccountEvent::Delete { actor: boris });
+    sim.deliver_all();
+
+    assert_eq!(listed(&sim, anna), [(String::from("today"), alloc::vec![annas])]);
+}
+
+#[test]
+fn r_chat_1_a_user_cannot_open_a_session_in_someone_elses_account() {
+    let mut sim = Sim::starting_at(msk("2026-11-20 10:00"));
+    let anna = register(&mut sim, "anna@example.com").ok().unwrap();
+    let boris = register(&mut sim, "boris@example.com").ok().unwrap();
+    let session = sim.new_key::<ChatSession>();
+    assert!(sim.send::<Account>(anna, AccountEvent::CreateSession { actor: boris, session, sphere: general() }).is_err());
 }
 
 #[test]

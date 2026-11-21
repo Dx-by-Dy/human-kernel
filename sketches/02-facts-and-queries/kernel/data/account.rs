@@ -1,10 +1,13 @@
-//! Account data: the email address and what registration takes (R-ACC-1, R-ACC-2).
+//! Account data: the email address, what registration takes, and what the account
+//! keeps and sends for its sessions (R-ACC-1, R-ACC-2, R-CHAT-1, R-ACC-9).
 
 use alloc::string::String;
+use alloc::vec::Vec;
 use hk::{Instant, Key, Value, Witness, rule};
 use serde::{Serialize, Serializer};
 
-use super::keys::User;
+use super::chat::Sphere;
+use super::keys::{ChatSession, User};
 
 /// A normalized email address (R-ACC-2). Also the name of its owner entity
 /// (`machines/email_owner.rs`): two addresses are one name when they serialize the
@@ -125,9 +128,68 @@ impl EmailReleased {
     }
 }
 
-/// The account machine reports that the account is deleted, to each of its sessions
-/// (R-ACC-9). A witness, so the shell cannot purge a session on its own. A session
-/// never refuses it: a refused routed event is a kernel error (D45, item 4).
+/// The account machine opens a session for its owner (R-CHAT-1). A witness: the shell
+/// cannot open a session past the account, so a deleted account opens none (D52).
+///
+/// The event is routed, so the session's step runs later than the account's. The
+/// creation instant is the business time of the account's step and travels here (D43).
+pub struct SessionOpened {
+    owner: Key<User>,
+    sphere: Sphere,
+    at: Instant,
+}
+impl Witness for SessionOpened {}
+
+impl SessionOpened {
+    pub(crate) fn new(owner: Key<User>, sphere: Sphere, at: Instant) -> Self {
+        Self { owner, sphere, at }
+    }
+
+    pub(crate) fn owner(&self) -> Key<User> {
+        self.owner
+    }
+
+    pub(crate) fn sphere(&self) -> Sphere {
+        self.sphere
+    }
+
+    pub(crate) fn at(&self) -> Instant {
+        self.at
+    }
+}
+
+/// The keys of the sessions an account has opened, each once (D52). A session the user
+/// deleted keeps its key here and ignores the purge later (README, finding 13).
+pub struct SessionKeys(Vec<Key<ChatSession>>);
+impl Value for SessionKeys {}
+
+impl SessionKeys {
+    pub(crate) fn none() -> Self {
+        Self(Vec::new())
+    }
+
+    #[rule("R-ACC-9")]
+    pub(crate) fn with(mut self, session: Key<ChatSession>) -> Self {
+        match self.0.contains(&session) {
+            true => self,
+            false => {
+                self.0.push(session);
+                self
+            }
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Key<ChatSession>> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+/// The account machine reports to each of its sessions that the account is deleted
+/// (R-ACC-9). A witness, so the shell cannot purge a session on its own. It carries the
+/// owner: the shell can put a key issued for someone else's session into
+/// `CreateSession`, so a key the account holds is not proof the session is its own
+/// (README, finding 14). A session never refuses it: a refused routed event is a kernel
+/// error (D45, item 4).
 pub struct AccountDeleted {
     owner: Key<User>,
 }

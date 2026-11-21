@@ -2,7 +2,7 @@
 //!
 //! Signatures only. What exists already is `framework/hk-core` from step 2; this file
 //! shows only what step 3 adds or changes. The kernel sketch next to it is written
-//! against it to judge how facts and queries read before `hk-query` is built.
+//! against it to judge how named entities and queries read before `hk-query` is built.
 //!
 //! Everything here is general (D46): no notion of the example appears in it. The last
 //! section shows a sum over a query answer on an example from another domain.
@@ -33,51 +33,19 @@ impl Outgoing {
     pub fn route_named<M: Named + Lifecycle + Dispatch>(to: M::Name, event: M::Event) -> Self;
 }
 
-// ---- facts (changed) --------------------------------------------------------------
+// ---- step input (changed): no facts yet (D53) ------------------------------------
 
-/// The queries the driver runs before a step (D31). Their parameters come from the
-/// event and the key of the entity, so the shell does not choose a fact.
+/// Changed since step 2: `Declares`, `type Facts` and `Input::facts` are gone. Decisions
+/// get no facts in this version: an invariant over several entities and a cascade are
+/// held by resource entities (D26, D52), and query answers go to contracts.
 ///
-/// Changed since step 2: `Declares` and `type Facts` are gone, and the declaration
-/// moves to `Machine`, because the parameters often include the entity's own key
-/// (the sessions of *this* user), and an event does not know it. A machine whose
-/// events need nothing does not write this method.
-pub trait Machine: Sized + 'static {
-    // type Key, Event, Change, Command, Timer, Rejection and fn fired: as in step 2,
-    // except that `Event` no longer has to implement `Declares`.
-
-    fn needs(key: &Self::Key, event: &Self::Event) -> Needs {
-        Needs::nothing()
-    }
-}
-
-/// The queries one event needs.
-pub struct Needs { /* query descriptions */ }
-impl Needs {
-    pub fn nothing() -> Self;
-    pub fn query<M: Indexed>(query: Query<M>) -> Self;
-    pub fn and<M: Indexed>(self, query: Query<M>) -> Self;
-}
-
-/// The answers to the queries the machine declared for the event, bound to its UID and written to the
-/// input log, so a replayed step gets the same answers.
-pub struct Facts { /* answers by query description */ }
-impl Facts {
-    /// The answer to a query declared for this event. Two queries are the same query when
-    /// their descriptions are equal: same collection, column and value.
-    ///
-    /// Asking for a query that was not declared is a kernel error: the simulator
-    /// panics and the driver does not commit the step, like a rejection without a
-    /// sender (D45, item 4).
-    pub fn get<M: Indexed>(&self, query: &Query<M>) -> &Rows<M>;
-}
-
+/// The accepted form for later, when a rule needs a fact that no resource entity can
+/// hold (D31, D51): `Machine::needs(key, event)` declares the queries of an event, and
+/// `input.facts.get(&query)` reads an answer by the same description.
 pub struct Input<M: Machine> {
     pub uid: EventUid,
     pub key: M::Key,
     pub event: M::Event,
-    /// Changed since step 2: always `Facts`, empty for an event that needs nothing.
-    pub facts: Facts,
     pub now: Instant,
 }
 
@@ -91,7 +59,7 @@ impl Identity for Never {}
 
 impl<M: Machine> Decision<M> {
     /// One command per item (new). For a fan-out whose size the decision does not know
-    /// in advance: one route per entity found by a query.
+    /// in advance: one route per child a parent keeps (D52).
     pub fn emit_each(self, commands: impl IntoIterator<Item = M::Command>) -> Self;
 }
 
@@ -169,8 +137,8 @@ impl Sim {
     /// The state of a named entity, if it exists.
     pub fn state_named<M: Named + Lifecycle>(&self, name: &M::Name) -> Option<&M>;
 
-    /// The answer to a query, by the reference interpreter over the current states.
-    /// What a contract gets in a scenario; facts of a step are answered the same way.
+    /// The answer to a query, by the reference over the current states: what a contract
+    /// gets in a scenario.
     pub fn answer<M: Indexed>(&self, query: Query<M>) -> Rows<M>;
 }
 
@@ -178,8 +146,8 @@ impl Sim {
 // Another domain: a sum over the answer (D46, D48)
 // =====================================================================================
 //
-// A lending kernel declines a new loan when the customer already owes too much. The
-// fact is the customer's open loans; the sum is a calculation of the kernel:
+// A lending kernel shows a customer what they owe across their open loans. The query
+// finds the open loans; the sum is a calculation of the kernel inside the contract:
 //
 // ```ignore
 // impl Indexed for Loan {
@@ -198,24 +166,14 @@ impl Sim {
 //     Query::by(BORROWER, customer)
 // }
 //
-// // `None` on overflow: the kernel decides what that means, here "too much".
+// // A contract over the answer. `None` on overflow: the kernel decides what that means.
 // #[rule("R-LOAN-3")]
-// fn owed(loans: &Rows<Loan>) -> Option<Money> {
-//     loans.iter().try_fold(Money::ZERO, |total, (_, loan)| total.checked_add(loan.owed))
+// pub fn statement(loans: &Rows<Loan>) -> Statement {
+//     let owed = loans.iter().try_fold(Money::ZERO, |total, (_, loan)| total.checked_add(loan.owed));
+//     Statement { open_loans: loans.len(), owed: owed.map(Money::to_display) }
 // }
-//
-// // in impl Machine for Application:
-// fn needs(_: &Key<LoanApplication>, event: &ApplicationEvent) -> Needs {
-//     match event {
-//         Apply(application) => Needs::query(open_loans_of(application.customer())),
-//         Approve(_) | Withdraw(_) => Needs::nothing(),
-//     }
-// }
-//
-// // in decide:
-// (Draft(_), Apply(application)) if within_credit_line(&application, owed(input.facts.get(&open_loans_of(application.customer())))) => ...
 // ```
 //
-// The answer is stale the moment it is read: two applications at once both see the old
-// loans (D26). That is acceptable for a soft rule like this one; a hard limit needs a
-// resource entity, as the daily limit in step 1 does.
+// A rule like "decline a new loan when the customer owes too much" would need this sum
+// as a fact in a decision. Facts in decisions are deferred (D53): a hard limit is a
+// resource entity that keeps the total itself (D26), and the sum above stays a view.

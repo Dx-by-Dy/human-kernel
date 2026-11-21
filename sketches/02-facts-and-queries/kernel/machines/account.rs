@@ -1,26 +1,32 @@
-//! The account machine, only what this sketch needs: opening an account and deleting
-//! it (R-ACC-1, R-ACC-9). Confirmation, login and password reset are not here.
+//! The account machine, only what this sketch needs: opening an account, opening
+//! sessions and deleting the account (R-ACC-1, R-CHAT-1, R-ACC-9). Confirmation, login
+//! and password reset are not here.
 //!
 //! ```text
-//!   (absent) --Open--> Active --Delete--> Deleted
+//!   (absent) --Open--> Active --CreateSession--> Active (one more session key)
+//!                      Active --Delete--> Deleted --CreateSession--> rejected
 //! ```
 //!
-//! Deleting needs a fact: the user's sessions, found by a query. See README, finding 4,
-//! for why this fact can miss a session created at the same moment.
+//! The account is a resource entity for its sessions (D52): a session is created only
+//! through it, and it keeps their keys. The driver runs its steps one at a time, so a
+//! session is either created before the deletion, and then purged with the others, or
+//! after it, and then refused. A query for the user's sessions could miss one created
+//! at the same moment (README, finding 4).
 
-use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Needs, Never, Outgoing, guard};
+use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Never, Outgoing, guard};
 use hk::{ignore, record, reject, rule};
 
 use crate::data::account::{AccountDeleted, Consent, Email, EmailReleased, PasswordHash, Registration};
+use crate::data::account::{SessionKeys, SessionOpened};
+use crate::data::chat::Sphere;
 use crate::data::keys::{ChatSession, User};
 use crate::machines::email_owner::{EmailOwner, EmailOwnerEvent};
 use crate::machines::session::{Session, SessionEvent};
-use crate::queries::sessions_of;
 
 pub struct Account(pub(crate) State);
 
 pub(crate) enum State {
-    Active { email: Email, password: PasswordHash, consent: Consent },
+    Active { email: Email, password: PasswordHash, consent: Consent, sessions: SessionKeys },
     /// Nothing is kept: the address and the sessions are released (R-ACC-9).
     Deleted,
 }
@@ -29,6 +35,9 @@ use State::*;
 pub enum AccountEvent {
     /// Routed from the owner of the address, once it is taken for this account.
     Open(Registration),
+    /// The user opens a session in a sphere. The driver issued `session` (D44); the
+    /// shell puts it here and returns it to the client.
+    CreateSession { actor: Key<User>, session: Key<ChatSession>, sphere: Sphere },
     /// The user deletes their account.
     Delete { actor: Key<User> },
 }
@@ -36,11 +45,13 @@ use AccountEvent::*;
 
 pub enum AccountChange {
     Opened { email: Email, password: PasswordHash, consent: Consent },
+    SessionAdded(Key<ChatSession>),
     Removed,
 }
 use AccountChange::*;
 
 pub enum AccountCommand {
+    OpenSession(Key<ChatSession>, SessionOpened),
     ReleaseEmail(Email, EmailReleased),
     DeleteSession(Key<ChatSession>, AccountDeleted),
 }
@@ -63,18 +74,10 @@ impl Machine for Account {
     fn fired(timer: Never) -> AccountEvent {
         match timer {}
     }
-
-    // R-ACC-9: deleting an account deletes its sessions, so the decision needs them.
-    fn needs(user: &Key<User>, event: &AccountEvent) -> Needs {
-        match event {
-            Delete { .. } => Needs::query(sessions_of(*user)),
-            Open(_) => Needs::nothing(),
-        }
-    }
 }
 
 #[guard]
-#[rule("R-ACC-9")]
+#[rule("R-CHAT-1", "R-ACC-9")]
 fn is_self(account: Key<User>, actor: Key<User>) -> bool {
     account == actor
 }
@@ -87,37 +90,48 @@ impl Lifecycle for Account {
                 let (email, password, consent) = registration.into_parts();
                 record(Opened { email, password, consent })
             }
-            Delete { .. } => reject(NoSuchAccount),
+            CreateSession { .. } | Delete { .. } => reject(NoSuchAccount),
         }
     }
 
-    #[rule("R-ACC-9")]
+    #[rule("R-CHAT-1", "R-ACC-9")]
     fn decide(&self, input: Input<Self>) -> Decision<Self> {
         match (&self.0, input.event) {
             // An account is opened once: its address was taken for this key only.
             (Active { .. } | Deleted, Open(_)) => ignore(),
 
+            // R-CHAT-1: a session belongs to the user who opens it, in the sphere chosen now.
+            (Active { .. } | Deleted, CreateSession { actor, .. }) if !is_self(input.key, actor) => {
+                reject(NotYourAccount)
+            }
+            (Active { .. }, CreateSession { session, sphere, .. }) => record(SessionAdded(session))
+                .emit(OpenSession(session, SessionOpened::new(input.key, sphere, input.now))),
+            // R-ACC-9: a deleted account opens no sessions.
+            (Deleted, CreateSession { .. }) => reject(NoSuchAccount),
+
             (Active { .. } | Deleted, Delete { actor }) if !is_self(input.key, actor) => reject(NotYourAccount),
             // R-ACC-9: profile and sessions are deleted, the email can be registered again.
-            (Active { email, .. }, Delete { .. }) => {
-                let sessions = input.facts.get(&sessions_of(input.key));
-                record(Removed)
-                    .emit(ReleaseEmail(email.clone(), EmailReleased::new(input.key)))
-                    .emit_each(sessions.iter().map(|(session, _)| DeleteSession(session, AccountDeleted::new(input.key))))
-            }
+            (Active { email, sessions, .. }, Delete { .. }) => record(Removed)
+                .emit(ReleaseEmail(email.clone(), EmailReleased::new(input.key)))
+                .emit_each(sessions.iter().map(|session| DeleteSession(session, AccountDeleted::new(input.key)))),
             (Deleted, Delete { .. }) => reject(NoSuchAccount),
         }
     }
 
     fn created(change: AccountChange) -> Result<Self, InconsistentLog> {
         match change {
-            Opened { email, password, consent } => Ok(Account(Active { email, password, consent })),
+            Opened { email, password, consent } => {
+                Ok(Account(Active { email, password, consent, sessions: SessionKeys::none() }))
+            }
             _ => Err(InconsistentLog),
         }
     }
 
     fn evolve(self, change: AccountChange) -> Result<Self, InconsistentLog> {
         let next = match (self.0, change) {
+            (Active { email, password, consent, sessions }, SessionAdded(session)) => {
+                Active { email, password, consent, sessions: sessions.with(session) }
+            }
             (Active { .. }, Removed) => Deleted,
             _ => return Err(InconsistentLog),
         };
@@ -128,6 +142,7 @@ impl Lifecycle for Account {
 impl Dispatch for Account {
     fn dispatch(command: AccountCommand) -> Outgoing {
         match command {
+            OpenSession(session, opened) => Outgoing::route::<Session>(session, SessionEvent::Create(opened)),
             // The address is a name: its owner entity is found by the address itself.
             ReleaseEmail(email, release) => {
                 Outgoing::route_named::<EmailOwner>(email, EmailOwnerEvent::Release(release))
