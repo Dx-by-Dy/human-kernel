@@ -115,30 +115,29 @@ impl Lifecycle for Order {
 - One exception: an arm with a guard may bind the whole state, so a check that applies in every state is written once: `(state, SendMessage { actor, .. }) if !owned_by(state, &actor) => reject(NotYourSession)`.
 - `evolve` and `created` may end with one `_ => Err(InconsistentLog)` arm.
 - A guard is only a call to a `#[guard]` function, possibly negated: `if within_limit(s, &e)` or `if !within_limit(s, &e)`. No inline expressions in guards.
-- `input` holds the event, its facts and the step time (`input.now`). For an event the shell sends directly the step time is the business time. A routed event arrives later than it was produced, so it carries its business time inside (`UnitRequest::sent_at`); use that for day boundaries and deadlines.
+- `input` holds the event and the step time (`input.now`). For an event the shell sends directly the step time is the business time. A routed event arrives later than it was produced, so it carries its business time inside (`UnitRequest::sent_at`); use that for day boundaries and deadlines.
 - A decision that changes nothing is a self-loop in one of three forms: `ignore()` (deliberately ignored), `reject(reason)` (refused; the driver returns the reason to whoever sent the event) or `no_change()` followed by effects. A bare empty decision and `no_change()` without effects are errors.
 - In `decide_new`, `no_change()` with effects sends the effects without creating the entity (for example, denying a request for a user that has no access yet).
 - The actor is part of every event. Permission checks are guards (R-ADM, sessions owned by the user).
 - Business timeouts (trial end, pending payment expiry, renewal, retries, reminders, waiting for a model answer) are timers. A timer is a separate effect of the decision, not a command: `.schedule(timer, at)` and `.cancel(timer)`. Scheduling the same timer again replaces it. The driver runs timers itself, and a firing comes back as a `TimerFired` event. A firing that arrives after the state moved on is `ignore()`. Put the ID of what the timer is about into the timer (`AnswerDeadline(MessageId)`) and check it with a guard.
 - Each rule from `REQUIREMENTS.md` should be visible as arms and guards. Prefer more explicit arms over clever shared code.
 
-### 3.5 Facts
+### 3.5 Event UIDs and facts
 
 - Every event has a UID. The shell assigns it. For external notifications use the external ID (for a webhook, the provider's event ID), so that a repeated delivery has the same UID and the driver drops it.
-- An event type declares statically which kernel queries it needs; query parameters come from the event data. The driver runs them before the step and passes the results in `input.facts`.
-- Facts are bound to the event UID and recorded, so a replayed step gets the same facts.
-- The shell never decides which facts to fetch.
+- Decisions get no query results in this version of the framework. A rule over several entities is held by a resource entity, and a cascade by a parent that creates its children (section 3.6). Queries feed contracts only (sections 3.7, 3.8). If a rule needs a fact that cannot be held this way, stop (section 9).
 
 ### 3.6 Entities, keys and routes
 
 - Every entity has a typed key `Key<T>` and exactly one machine.
 - A resource shared by several entities is its own entity with its own machine. Example: the user's daily message limit (R-TAR-4, R-TAR-6) is an entity keyed by the user, not a query over messages. Its steps are serialized by the driver, which is what makes R-TAR-6 hold.
+- A parent whose end must reach all its children (deleting a parent deletes everything it owns) is a resource entity too: children are created through the parent's own steps, the parent keeps their keys, sends a command to each of them when it ends, and refuses new children afterwards. A query for the children would miss a child created at the same moment.
 - A route turns a command of one machine into an event for another entity. Which entity it targets is a business rule, so the route computes the target key. A route is an exhaustive `match` over commands, with an explicit `none()` for commands that go nowhere. The driver delivers routed events through the outbox as separate steps; there is no synchronous composition.
 - If an entity with the target key does not exist, the driver creates it in the initial state declared by the kernel.
 
 ### 3.7 Queries and calculations
 
-- A query is only a lookup in one collection by equality of one column, answered with rows in key order. Counts, sums and other calculations over the answer are kernel code with checked arithmetic. If a requirement needs a query the framework cannot express, stop (section 9).
+- A query is only a lookup in one collection by equality of one column, answered with rows in key order. Its answer goes to a contract, not to a decision. Counts, sums and other calculations over the answer are kernel code with checked arithmetic. If a requirement needs a query the framework cannot express, stop (section 9).
 - Calculations are pure functions from domain values to domain values (period end, progress percent, conversion). Put them in `calc/` and call them from `decide`.
 
 ### 3.8 Contracts
