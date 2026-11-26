@@ -279,6 +279,7 @@ dependencies = [
 name = "prospera-sketch-queries"
 version = "0.0.0"
 dependencies = [
+ "hk-check",
  "hk-core",
  "hk-driver",
  "hk-query",

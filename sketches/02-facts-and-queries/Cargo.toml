@@ -17,6 +17,8 @@ serde = { version = "1", default-features = false, features = ["alloc", "derive"
 hk = { package = "hk-core", path = "../../framework/hk-core", features = ["testing"] }
 # One scenario also runs on the real driver (D58).
 hk-driver = { path = "../../framework/hk-driver" }
+# The check tool on this sketch (tests/check.rs).
+hk-check = { path = "../../framework/hk-check" }
 
 [features]
 # Observing traits for scenarios (ARCHITECTURE, 3.2). Only for dev-dependencies.

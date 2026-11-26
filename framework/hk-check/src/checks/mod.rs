@@ -1,6 +1,5 @@
-//! The checks of the catalogue (`sketches/04-check/README.md`): A — the form of
-//! decisions, B — kernel types, D — the shell, E — rule marks. C (facts and columns)
-//! is checked at run time instead (D61, item 3).
+//! The checks, by group: A — the form of decisions, B — kernel types, D — the shell,
+//! E — rule marks. C (facts and columns) is checked at run time instead (D61, item 3).
 
 pub mod form;
 pub mod marks;

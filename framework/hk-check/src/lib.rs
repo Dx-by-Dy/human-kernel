@@ -2,8 +2,8 @@
 //!
 //! It reads the code with `syn`, without types. A kernel is a crate of the workspace
 //! that uses `hk-core` under the name `hk`; every other crate except the framework is
-//! a shell. The catalogue of checks, what each one sees and what it misses, is in
-//! `sketches/04-check/README.md`.
+//! a shell. The checks are grouped in the modules of [`checks`]; each module says what
+//! its checks look at.
 
 #![forbid(unsafe_code)]
 

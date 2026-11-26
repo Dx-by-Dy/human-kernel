@@ -7,7 +7,7 @@
 
 use proc_macro::TokenStream;
 
-/// Names the business rules an item implements: `#[rule("R-TAR-2")]`, or a mark of
+/// Names the business rules an item implements: `#[rule("R-ORD-2")]`, or a mark of
 /// the model for a gap in the requirements: `#[rule("PROPOSED-2")]` (D39).
 #[proc_macro_attribute]
 pub fn rule(_ids: TokenStream, item: TokenStream) -> TokenStream {
