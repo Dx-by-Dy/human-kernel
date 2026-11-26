@@ -89,7 +89,7 @@ impl Machine for Access {
     type Timer = AccessTimer;
     type Rejection = Never;
 
-    fn fired(timer: AccessTimer) -> AccessEvent {
+    fn fired(timer: AccessTimer, _due: Instant) -> AccessEvent {
         TimerFired(timer)
     }
 }

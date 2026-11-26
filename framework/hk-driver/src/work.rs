@@ -38,6 +38,7 @@ struct TimerEntry {
     machine: String,
     key: Vec<u8>,
     timer: String,
+    due: i64,
     seq: i64,
 }
 
@@ -195,7 +196,7 @@ impl Driver {
     ) -> Result<Option<TimerEntry>, DriverError> {
         let found = conn
             .query_row(
-                "SELECT machine, key, timer, seq, stuck IS NOT NULL FROM timer
+                "SELECT machine, key, timer, seq, stuck IS NOT NULL, due FROM timer
                  WHERE machine = ?1 AND key = ?2 AND due <= ?3 ORDER BY due, seq LIMIT 1",
                 params![machine, blob(key), up_to],
                 |row| {
@@ -205,6 +206,7 @@ impl Driver {
                         machine: row.get(0)?,
                         key: row.get(1)?,
                         timer: row.get(2)?,
+                        due: row.get(5)?,
                         seq: if stuck { -1 } else { seq },
                     })
                 },
@@ -243,9 +245,17 @@ impl Driver {
         let now = self.inner.clock.now().seconds();
         let due = conn
             .query_row(
-                "SELECT machine, key, timer, seq FROM timer WHERE due <= ?1 AND stuck IS NULL ORDER BY due, seq LIMIT 1",
+                "SELECT machine, key, timer, seq, due FROM timer WHERE due <= ?1 AND stuck IS NULL ORDER BY due, seq LIMIT 1",
                 params![now],
-                |row| Ok(TimerEntry { machine: row.get(0)?, key: row.get(1)?, timer: row.get(2)?, seq: row.get(3)? }),
+                |row| {
+                    Ok(TimerEntry {
+                        machine: row.get(0)?,
+                        key: row.get(1)?,
+                        timer: row.get(2)?,
+                        due: row.get(4)?,
+                        seq: row.get(3)?,
+                    })
+                },
             )
             .optional()?;
         match due {
@@ -268,7 +278,7 @@ impl Driver {
                 params![timer.machine, timer.key, timer.timer],
             )?;
             let entry = self.inner.registry.machine_named(&timer.machine)?;
-            (entry.fire)(&self.inner, tx, key, &timer.timer, uid)
+            (entry.fire)(&self.inner, tx, key, &timer.timer, Instant::from_seconds(timer.due), uid)
         });
         match attempt {
             Ok(()) => Ok(Done::Committed),

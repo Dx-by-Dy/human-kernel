@@ -10,7 +10,7 @@
 //!                       Taken --Claim--> rejected: email_taken
 //! ```
 
-use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Named, Never, Outgoing, guard};
+use hk::{Decision, Dispatch, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Named, Never, Outgoing, guard};
 use hk::{ignore, record, reject, rule};
 use serde::{Deserialize, Serialize};
 
@@ -71,7 +71,7 @@ impl Machine for EmailOwner {
     type Timer = Never;
     type Rejection = EmailOwnerRejection;
 
-    fn fired(timer: Never) -> EmailOwnerEvent {
+    fn fired(timer: Never, _due: Instant) -> EmailOwnerEvent {
         match timer {}
     }
 }

@@ -28,8 +28,11 @@ pub trait Machine: Sized + 'static {
     /// Why an event is refused. It goes back to whoever sent the event.
     type Rejection: 'static;
 
-    /// How a fired timer comes back as an event.
-    fn fired(timer: Self::Timer) -> Self::Event;
+    /// How a fired timer comes back as an event. `due` is the time the timer was
+    /// scheduled for: the business time of the firing (D43). The step time
+    /// (`input.now`) is when the driver got to it, which may be later; the kernel may
+    /// compare the two and refuse what came too late (D59, item 8).
+    fn fired(timer: Self::Timer, due: Instant) -> Self::Event;
 
     /// The queries the driver answers before a step for this event (D31, D51). Their
     /// parameters come from the entity's key and the event, so the shell does not choose

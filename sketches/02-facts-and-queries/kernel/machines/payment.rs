@@ -9,7 +9,7 @@
 //!   (absent) --Reported--> ignored: unknown payment ID (QUESTION-4)
 //! ```
 
-use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Named, Never, Outgoing};
+use hk::{Decision, Dispatch, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Named, Never, Outgoing};
 use hk::{ignore, record, rule};
 use serde::{Deserialize, Serialize};
 
@@ -57,7 +57,7 @@ impl Machine for Payment {
     type Timer = Never;
     type Rejection = Never;
 
-    fn fired(timer: Never) -> PaymentEvent {
+    fn fired(timer: Never, _due: Instant) -> PaymentEvent {
         match timer {}
     }
 }

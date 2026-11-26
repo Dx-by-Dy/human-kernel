@@ -36,7 +36,7 @@ pub enum ProbeEvent {
     Refuse,
     Remind(Instant),
     Forget,
-    Fired(Tick),
+    Fired(Tick, Instant),
     Relay(Key<Thing>, String),
     RelayRefuse(Key<Thing>),
     Say(String),
@@ -83,8 +83,8 @@ impl Machine for Probe {
     type Timer = Tick;
     type Rejection = Refused;
 
-    fn fired(timer: Tick) -> ProbeEvent {
-        Fired(timer)
+    fn fired(timer: Tick, due: Instant) -> ProbeEvent {
+        Fired(timer, due)
     }
 
     fn needs(_key: &Key<Thing>, event: &ProbeEvent) -> Needs {
@@ -105,7 +105,11 @@ pub fn probe_decides(input: Input<Probe>) -> Decision<Probe> {
         Refuse => reject(Refused),
         Remind(at) => no_change().schedule(Tick::Tick, at),
         Forget => no_change().cancel(Tick::Tick),
-        Fired(Tick::Tick) => record(vec!["tick".into()]),
+        // A kernel may compare the due time with the step time (D59, item 8).
+        Fired(Tick::Tick, due) => match input.now.seconds() - due.seconds() {
+            0 => record(vec!["tick".into()]),
+            late => record(vec![format!("tick late by {late}")]),
+        },
         Relay(other, note) => no_change().emit(ProbeCommand::NoteOther(other, note)),
         RelayRefuse(other) => no_change().emit(ProbeCommand::RefuseOther(other)),
         Say(text) => no_change().emit(ProbeCommand::Speak(Words { to: input.key, text })),
@@ -192,7 +196,7 @@ impl Machine for Item {
     type Timer = Never;
     type Rejection = Never;
 
-    fn fired(timer: Never) -> ItemEvent {
+    fn fired(timer: Never, _due: Instant) -> ItemEvent {
         match timer {}
     }
 }
@@ -274,7 +278,7 @@ impl Machine for Stock {
     type Timer = Never;
     type Rejection = Empty;
 
-    fn fired(timer: Never) -> StockEvent {
+    fn fired(timer: Never, _due: Instant) -> StockEvent {
         match timer {}
     }
 }
@@ -344,7 +348,7 @@ impl Machine for Badge {
     type Timer = Never;
     type Rejection = Taken;
 
-    fn fired(timer: Never) -> BadgeEvent {
+    fn fired(timer: Never, _due: Instant) -> BadgeEvent {
         match timer {}
     }
 }

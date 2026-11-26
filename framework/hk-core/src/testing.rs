@@ -30,7 +30,7 @@ use crate::ids::sealed::FromRaw;
 use crate::ids::{EventUid, Id, Key};
 use crate::machine::{Input, Lifecycle, Machine, Named};
 use crate::step::{StepError, TimerOp, step};
-use crate::time::Instant;
+use crate::time::{Duration, Instant};
 
 /// A named check over all states of the simulator (D41).
 type Invariant = (&'static str, fn(&Sim) -> bool);
@@ -44,6 +44,8 @@ pub struct Sim {
     names: BTreeMap<(TypeId, Vec<u8>), u128>,
     /// Source of the order of timers scheduled for the same instant.
     last_timer_order: u128,
+    /// How late each timer fires after its due time (D59, item 8).
+    timer_delay: Duration,
     /// One table per machine type: `BTreeMap<M::Key, M>`.
     tables: BTreeMap<TypeId, Box<dyn Any>>,
     outbox: VecDeque<RoutedEvent>,
@@ -67,7 +69,7 @@ struct ScheduledTimer {
 
 /// A scheduled timer with the machine type erased.
 trait PendingTimer {
-    fn fire(self: Box<Self>, sim: &mut Sim);
+    fn fire(self: Box<Self>, sim: &mut Sim, due: Instant);
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -80,8 +82,8 @@ impl<M> PendingTimer for TimerOf<M>
 where
     M: Lifecycle + Dispatch,
 {
-    fn fire(self: Box<Self>, sim: &mut Sim) {
-        sim.step_without_sender::<M>(self.key, M::fired(self.timer), "a timer firing");
+    fn fire(self: Box<Self>, sim: &mut Sim, due: Instant) {
+        sim.step_without_sender::<M>(self.key, M::fired(self.timer, due), "a timer firing");
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -96,6 +98,7 @@ impl Sim {
             issued: 0,
             names: BTreeMap::new(),
             last_timer_order: 0,
+            timer_delay: Duration::seconds(0),
             tables: BTreeMap::new(),
             outbox: VecDeque::new(),
             timers: Vec::new(),
@@ -172,19 +175,30 @@ impl Sim {
     }
 
     /// Moves the clock to `at`. Due timers fire in order of their time, each at its own
-    /// time, and what they produce is delivered before the next one fires.
+    /// time plus the timer delay, and what they produce is delivered before the next one
+    /// fires. A timer whose due time plus the delay is after `at` has not fired yet.
     pub fn advance_to(&mut self, at: Instant) {
-        while let Some(next) = self.take_next_timer(at) {
-            if next.due > self.now {
-                self.now = next.due;
+        while let Some(next) = self.take_next_timer(self.latest_due_by(at)) {
+            let fires_at = next.due.saturating_add(self.timer_delay);
+            if fires_at > self.now {
+                self.now = fires_at;
             }
-            next.timer.fire(self);
+            next.timer.fire(self, next.due);
             self.deliver_all();
         }
         if at > self.now {
             self.now = at;
         }
         self.check_invariants();
+    }
+
+    /// From now on each timer fires `delay` after its due time, as when the driver is
+    /// late: the step time of the firing is later than the due time the event carries
+    /// (D59, item 8). Zero by default. A routed event still waits for the receiver's
+    /// timers due by the time it was produced (D43), late or not.
+    pub fn delay_timers(&mut self, delay: Duration) {
+        assert!(delay.as_seconds() >= 0, "a timer cannot fire before it is due");
+        self.timer_delay = delay;
     }
 
     /// The state of one entity, if it exists.
@@ -326,8 +340,13 @@ impl Sim {
 
     fn fire_timers_due(&mut self, up_to: Instant) {
         while let Some(next) = self.take_next_timer(up_to) {
-            next.timer.fire(self);
+            next.timer.fire(self, next.due);
         }
+    }
+
+    /// The latest due time of a timer that has fired by `at`, given the timer delay.
+    fn latest_due_by(&self, at: Instant) -> Instant {
+        Instant::from_seconds(at.seconds().saturating_sub(self.timer_delay.as_seconds()))
     }
 
     /// The earliest timer due at or before `up_to`; of two at the same time, the one

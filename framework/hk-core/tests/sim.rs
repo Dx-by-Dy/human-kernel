@@ -4,8 +4,9 @@
 
 use hk_core::testing::{Sim, local};
 use hk_core::{
-    Decision, Dispatch, FactQuery, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Lookup, LookupFailed,
-    Machine, Memory, Named, Needs, Never, Outgoing, Payload, Value, Witness, ignore, no_change, record, reject,
+    Decision, Dispatch, Duration, FactQuery, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Lookup,
+    LookupFailed, Machine, Memory, Named, Needs, Never, Outgoing, Payload, Value, Witness, ignore, no_change, record,
+    reject,
 };
 use serde::{Serialize, Serializer};
 
@@ -36,7 +37,7 @@ enum ProbeEvent {
     /// Declares the notes of the first probe and asks for those of the second.
     Mismatch(Key<Thing>, Key<Thing>),
     RelayCopy(Key<Thing>, Key<Thing>),
-    Fired(Reminder),
+    Fired(Reminder, Instant),
 }
 use ProbeEvent::*;
 
@@ -100,8 +101,8 @@ impl Machine for Probe {
     type Timer = Reminder;
     type Rejection = Refused;
 
-    fn fired(timer: Reminder) -> ProbeEvent {
-        Fired(timer)
+    fn fired(timer: Reminder, due: Instant) -> ProbeEvent {
+        Fired(timer, due)
     }
 
     fn needs(_key: &Key<Thing>, event: &ProbeEvent) -> Needs {
@@ -144,7 +145,9 @@ impl Lifecycle for Probe {
                     .emit_each(notes.iter().map(|note| ProbeCommand::Speak(Words(note))))
             }
             RelayCopy(to, from) => no_change().emit(ProbeCommand::CopyOther(to, from)),
-            Fired(Reminder::Tick) => record(ProbeChange::Noted("tick")),
+            // A kernel may compare the due time with the step time (D59, item 8).
+            Fired(Reminder::Tick, due) if input.now > due => record(ProbeChange::Noted("late tick")),
+            Fired(Reminder::Tick, _) => record(ProbeChange::Noted("tick")),
         }
     }
 
@@ -216,7 +219,7 @@ impl Machine for Holder {
     type Timer = Never;
     type Rejection = Taken;
 
-    fn fired(timer: Never) -> HolderEvent {
+    fn fired(timer: Never, _due: Instant) -> HolderEvent {
         match timer {}
     }
 }
@@ -400,6 +403,35 @@ fn a_timer_due_when_a_routed_event_was_produced_fires_before_it_is_delivered() {
     sim.accept::<Probe>(sender, Ping(receiver));
     sim.deliver_all();
     assert_eq!(log(&sim, receiver), ["tick", "pinged"]);
+}
+
+#[test]
+fn a_delayed_timer_fires_late_and_carries_its_due_time() {
+    // D59, item 8: the step time is when the timer fired, the event has its due time.
+    let (mut sim, probe) = sim_with_probe("2026-01-01 10:00");
+    sim.delay_timers(Duration::seconds(5 * 60));
+    sim.accept::<Probe>(probe, Remind(at("2026-01-01 10:30")));
+
+    sim.advance_to(at("2026-01-01 10:34"));
+    assert!(log(&sim, probe).is_empty());
+    sim.advance_to(at("2026-01-01 10:35"));
+    assert_eq!(log(&sim, probe), ["late tick"]);
+}
+
+#[test]
+fn a_delayed_timer_still_fires_before_a_routed_event_produced_after_its_due_time() {
+    // D43 holds when the timer is late: the routed event waits for it.
+    let (mut sim, receiver) = sim_with_probe("2026-01-01 10:00");
+    let sender = sim.new_key::<Thing>();
+    sim.accept::<Probe>(sender, Create);
+    sim.delay_timers(Duration::hours(1));
+    sim.accept::<Probe>(receiver, Remind(at("2026-01-01 10:10")));
+
+    sim.advance_to(at("2026-01-01 10:30"));
+    assert!(log(&sim, receiver).is_empty());
+    sim.accept::<Probe>(sender, Ping(receiver));
+    sim.deliver_all();
+    assert_eq!(log(&sim, receiver), ["late tick", "pinged"]);
 }
 
 // ---- invariants -------------------------------------------------------------------

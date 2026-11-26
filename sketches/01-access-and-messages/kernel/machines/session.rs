@@ -13,7 +13,8 @@
 //! each have 300 seconds to answer (AnswerDeadline timer); after that the message fails.
 
 use hk::{
-    Decision, Identity, InconsistentLog, Input, Key, Lifecycle, Machine, guard, ignore, no_change, record, reject, rule,
+    Decision, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, guard, ignore, no_change, record,
+    reject, rule,
 };
 
 use crate::calc::coach::{CoachPrompt, RiskCheck, answer_deadline, coach_prompt};
@@ -135,7 +136,7 @@ impl Machine for Session {
     type Timer = SessionTimer;
     type Rejection = SessionRejection;
 
-    fn fired(timer: SessionTimer) -> SessionEvent {
+    fn fired(timer: SessionTimer, _due: Instant) -> SessionEvent {
         TimerFired(timer)
     }
 }

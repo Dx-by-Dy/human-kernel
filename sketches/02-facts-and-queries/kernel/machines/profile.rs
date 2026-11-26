@@ -9,7 +9,7 @@
 //! profile is not the session's parent, so neither a resource entity nor a cascade
 //! fits. Deleting the profile with the account is not in this sketch (README, finding 16).
 
-use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Never, Outgoing, guard};
+use hk::{Decision, Dispatch, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Never, Outgoing, guard};
 use hk::{record, reject, rule};
 use hk_query::{Column, Columns, Indexed};
 use serde::{Deserialize, Serialize};
@@ -60,7 +60,7 @@ impl Machine for Profile {
     type Timer = Never;
     type Rejection = ProfileRejection;
 
-    fn fired(timer: Never) -> ProfileEvent {
+    fn fired(timer: Never, _due: Instant) -> ProfileEvent {
         match timer {}
     }
 }

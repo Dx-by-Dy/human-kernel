@@ -170,7 +170,7 @@ impl Machine for Session {
     type Timer = SessionTimer;
     type Rejection = SessionRejection;
 
-    fn fired(timer: SessionTimer) -> SessionEvent {
+    fn fired(timer: SessionTimer, _due: Instant) -> SessionEvent {
         TimerFired(timer)
     }
 

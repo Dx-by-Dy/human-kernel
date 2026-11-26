@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use hk_core::__driver::entity_key_from_raw;
 use hk_core::Named;
-use hk_core::{EventUid, Payload};
+use hk_core::{EventUid, Instant, Payload};
 use hk_query::Indexed;
 use rusqlite::{Connection, params};
 
@@ -38,7 +38,7 @@ pub(crate) struct MachineEntry {
     /// Runs a stored routed event as a step of the entity with this key.
     pub deliver: fn(&Inner, &Connection, u128, &str, EventUid) -> Result<(), DriverError>,
     /// Runs a stored timer as a step of the entity with this key.
-    pub fire: fn(&Inner, &Connection, u128, &str, EventUid) -> Result<(), DriverError>,
+    pub fire: FireTimer,
     /// At start: decodes every stored state and rewrites its row (D58, item 5).
     pub restore_all: fn(&Inner, &Connection) -> Result<(), DriverError>,
 }
@@ -58,6 +58,8 @@ pub(crate) struct ExecutorEntry {
 }
 
 type EncodeName = fn(&dyn Any) -> Result<Vec<u8>, DriverError>;
+/// The key of the entity, the stored timer and its due time.
+type FireTimer = fn(&Inner, &Connection, u128, &str, Instant, EventUid) -> Result<(), DriverError>;
 
 /// The stored payload and the attempt number in; the executor's answer out, or the
 /// error of decoding the payload.
@@ -153,9 +155,10 @@ fn fire<M: StoredMachine>(
     conn: &Connection,
     key: u128,
     timer: &str,
+    due: Instant,
     uid: EventUid,
 ) -> Result<(), DriverError> {
-    let event = M::fired(decode::<M::Timer>(timer)?);
+    let event = M::fired(decode::<M::Timer>(timer)?, due);
     step_in::<M>(inner, conn, uid, entity_key_from_raw(key), event, Source::Timer).map(|_| ())
 }
 

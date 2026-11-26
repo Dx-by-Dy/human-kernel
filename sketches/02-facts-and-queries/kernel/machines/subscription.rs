@@ -4,7 +4,7 @@
 //! R-SUB-13) is the real machine's job.
 
 use alloc::vec::Vec;
-use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Never, Outgoing, record};
+use hk::{Decision, Dispatch, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Never, Outgoing, record};
 use serde::{Deserialize, Serialize};
 
 use crate::data::keys::User;
@@ -40,7 +40,7 @@ impl Machine for Subscription {
     type Timer = Never;
     type Rejection = Never;
 
-    fn fired(timer: Never) -> SubscriptionEvent {
+    fn fired(timer: Never, _due: Instant) -> SubscriptionEvent {
         match timer {}
     }
 }

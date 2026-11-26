@@ -3,7 +3,8 @@
 
 use hk_core::testing::{Sim, local};
 use hk_core::{
-    Decision, Dispatch, Id, InconsistentLog, Input, Key, Lifecycle, Machine, Needs, Never, Outgoing, ignore, record,
+    Decision, Dispatch, Id, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Needs, Never, Outgoing, ignore,
+    record,
 };
 use hk_query::{Column, Columns, Indexed, Query};
 
@@ -40,7 +41,7 @@ impl Machine for Ticket {
     type Timer = Never;
     type Rejection = Never;
 
-    fn fired(timer: Never) -> TicketEvent {
+    fn fired(timer: Never, _due: Instant) -> TicketEvent {
         match timer {}
     }
 }
@@ -125,7 +126,7 @@ impl Machine for Tally {
     type Timer = Never;
     type Rejection = Never;
 
-    fn fired(timer: Never) -> TallyEvent {
+    fn fired(timer: Never, _due: Instant) -> TallyEvent {
         match timer {}
     }
 

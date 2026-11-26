@@ -138,7 +138,9 @@ fn a_timer_fires_when_due_and_can_be_replaced_or_cancelled() {
     assert!(notes(&driver, probe).is_empty());
     clock.advance_to(at(30));
     driver.run_until_idle().unwrap();
-    assert_eq!(notes(&driver, probe), ["tick"]);
+    // Due at 10, run at 30: the event carries the due time, the step time is when the
+    // driver got to it (D59, item 8).
+    assert_eq!(notes(&driver, probe), ["tick late by 20"]);
     assert!(notes(&driver, other).is_empty());
 }
 
@@ -150,7 +152,7 @@ fn a_timer_due_when_a_routed_event_was_produced_fires_before_it() {
     clock.advance_to(at(20));
     send(&driver, from, Relay(to, "routed".into()));
     driver.run_steps().unwrap();
-    assert_eq!(notes(&driver, to), ["tick", "routed"]);
+    assert_eq!(notes(&driver, to), ["tick late by 10", "routed"]);
 }
 
 #[test]

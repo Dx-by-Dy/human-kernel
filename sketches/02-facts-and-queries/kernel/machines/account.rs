@@ -13,7 +13,7 @@
 //! after it, and then refused. A query for the user's sessions could miss one created
 //! at the same moment (README, finding 4).
 
-use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Never, Outgoing, guard};
+use hk::{Decision, Dispatch, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Never, Outgoing, guard};
 use hk::{ignore, record, reject, rule};
 use serde::{Deserialize, Serialize};
 
@@ -80,7 +80,7 @@ impl Machine for Account {
     type Timer = Never;
     type Rejection = AccountRejection;
 
-    fn fired(timer: Never) -> AccountEvent {
+    fn fired(timer: Never, _due: Instant) -> AccountEvent {
         match timer {}
     }
 }
