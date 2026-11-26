@@ -4,6 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use hk::{Value, rule};
+use serde::{Deserialize, Serialize};
 
 use super::chat::Sphere;
 
@@ -13,8 +14,19 @@ pub enum ProfileError {
     UnknownSphere,
 }
 
+impl core::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            ProfileError::NameLength => "the name is not 1 to 50 characters",
+            ProfileError::ContextTooLong => "the context is longer than 300 characters",
+            ProfileError::UnknownSphere => "unknown sphere",
+        })
+    }
+}
+
 /// 1 to 50 characters (R-PRF-1).
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct ProfileName(String);
 impl Value for ProfileName {}
 
@@ -29,8 +41,18 @@ impl ProfileName {
     }
 }
 
+// review: construction. Restoring from storage goes through the decoder (D58).
+impl TryFrom<String> for ProfileName {
+    type Error = ProfileError;
+
+    fn try_from(raw: String) -> Result<Self, ProfileError> {
+        Self::decode(raw)
+    }
+}
+
 /// Free text up to 300 characters (R-PRF-1).
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct ProfileContext(String);
 impl Value for ProfileContext {}
 
@@ -45,8 +67,18 @@ impl ProfileContext {
     }
 }
 
+// review: construction. Restoring from storage goes through the decoder (D58).
+impl TryFrom<String> for ProfileContext {
+    type Error = ProfileError;
+
+    fn try_from(raw: String) -> Result<Self, ProfileError> {
+        Self::decode(raw)
+    }
+}
+
 /// Any subset of the four spheres, possibly empty, each at most once (R-PRF-1).
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(try_from = "Vec<String>")]
 pub struct Spheres(Vec<Sphere>);
 impl Value for Spheres {}
 
@@ -73,9 +105,18 @@ impl Spheres {
     }
 }
 
+// review: construction. Restoring from storage goes through the decoder (D58).
+impl TryFrom<Vec<String>> for Spheres {
+    type Error = ProfileError;
+
+    fn try_from(raw: Vec<String>) -> Result<Self, ProfileError> {
+        Self::decode(&raw.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+}
+
 /// The profile as the coach gets it (R-CHAT-7). A skipped step leaves its field empty
 /// (R-PRF-2).
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct CoachProfile {
     name: Option<ProfileName>,
     spheres: Spheres,

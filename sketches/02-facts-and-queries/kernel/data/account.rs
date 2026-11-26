@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use hk::{Instant, Key, Value, Witness, rule};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 use super::chat::Sphere;
 use super::keys::{ChatSession, User};
@@ -13,7 +13,8 @@ use super::keys::{ChatSession, User};
 /// (`machines/email_owner.rs`): two addresses are one name when they serialize the
 /// same, so the normalization here is what makes `Anna@Example.com ` and
 /// `anna@example.com` one address.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 #[cfg_attr(any(test, feature = "testing"), derive(PartialEq, Debug))]
 pub struct Email(String);
 impl Value for Email {}
@@ -21,6 +22,14 @@ impl Value for Email {}
 pub enum EmailError {
     /// No `@`, or nothing before or after it.
     Malformed,
+}
+
+impl core::fmt::Display for EmailError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            EmailError::Malformed => "a malformed email address",
+        })
+    }
 }
 
 impl Email {
@@ -35,16 +44,19 @@ impl Email {
     }
 }
 
-// review: transport. The bytes of this form are the name of the owner entity.
-impl Serialize for Email {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
+// review: construction. Restoring from storage goes through the decoder (D58).
+impl TryFrom<String> for Email {
+    type Error = EmailError;
+
+    fn try_from(raw: String) -> Result<Self, EmailError> {
+        Self::decode(&raw)
     }
 }
 
 /// A password hash. The shell hashes and checks passwords: that is infrastructure,
 /// like checking an access token. The kernel only keeps the hash.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "String")]
 // Read by login (R-ACC-6), which is not in this sketch.
 #[allow(dead_code)]
 pub struct PasswordHash(String);
@@ -57,21 +69,29 @@ impl PasswordHash {
     }
 }
 
+// review: construction. Restoring from storage goes through the decoder (D58).
+impl From<String> for PasswordHash {
+    fn from(raw: String) -> Self {
+        Self::decode(raw)
+    }
+}
+
 /// The version of the consent document the user accepts (R-ACC-1).
 const CONSENT_VERSION: &str = "2026-11-01";
 
 /// What the user agreed to and when (R-ACC-1). The account keeps it as the record of
 /// consent; nothing in this sketch shows it.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct Consent {
-    version: &'static str,
+    version: String,
     accepted_at: Instant,
 }
 impl Value for Consent {}
 
 /// A registration that passed its checks. A witness: the only way to an account goes
 /// through `Registration::decode`, so an account without consent cannot be built.
+#[derive(Serialize, Deserialize)]
 pub struct Registration {
     user: Key<User>,
     email: Email,
@@ -97,7 +117,12 @@ impl Registration {
         at: Instant,
     ) -> Result<Self, RegistrationError> {
         match consented {
-            true => Ok(Self { user, email, password, consent: Consent { version: CONSENT_VERSION, accepted_at: at } }),
+            true => Ok(Self {
+                user,
+                email,
+                password,
+                consent: Consent { version: CONSENT_VERSION.into(), accepted_at: at },
+            }),
             false => Err(RegistrationError::NoConsent),
         }
     }
@@ -113,6 +138,7 @@ impl Registration {
 
 /// The account machine reports that an address is free again (R-ACC-9). A witness:
 /// the shell cannot free an address on its own.
+#[derive(Serialize, Deserialize)]
 pub struct EmailReleased {
     owner: Key<User>,
 }
@@ -133,6 +159,7 @@ impl EmailReleased {
 ///
 /// The event is routed, so the session's step runs later than the account's. The
 /// creation instant is the business time of the account's step and travels here (D43).
+#[derive(Serialize, Deserialize)]
 pub struct SessionOpened {
     owner: Key<User>,
     sphere: Sphere,
@@ -160,6 +187,7 @@ impl SessionOpened {
 
 /// The keys of the sessions an account has opened, each once (D52). A session the user
 /// deleted keeps its key here and ignores the purge later (README, finding 13).
+#[derive(Serialize, Deserialize)]
 pub struct SessionKeys(Vec<Key<ChatSession>>);
 impl Value for SessionKeys {}
 
@@ -190,6 +218,7 @@ impl SessionKeys {
 /// `CreateSession`, so a key the account holds is not proof the session is its own
 /// (README, finding 14). A session never refuses it: a refused routed event is a kernel
 /// error (D45, item 4).
+#[derive(Serialize, Deserialize)]
 pub struct AccountDeleted {
     owner: Key<User>,
 }

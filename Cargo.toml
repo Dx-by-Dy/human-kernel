@@ -4,6 +4,7 @@ members = [
     "framework/hk-core",
     "framework/hk-macros",
     "framework/hk-query",
+    "framework/hk-driver",
     "sketches/01-access-and-messages",
     "sketches/02-facts-and-queries",
 ]

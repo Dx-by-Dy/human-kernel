@@ -7,7 +7,8 @@
 //!
 //! The queries are `hk-query`'s, and this crate does not depend on it. So queries and
 //! answers are kept here with their types erased, and `FactQuery` is how `hk-query`
-//! plugs in.
+//! plugs in. A query has two answers: the reference one over the entities in memory,
+//! which gives its meaning, and the one from the rows the driver stored (D49, D58).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -26,7 +27,60 @@ pub trait FactQuery: 'static {
 
     /// The reference answer over the entities in memory (D16).
     fn answer_in(&self, memory: &Memory<'_>) -> Self::Answer;
+
+    /// The answer from the rows the driver stored. It must equal the reference answer;
+    /// the driver's tests compare the two on random data.
+    fn answer_from(&self, lookup: &mut Lookup<'_>) -> Result<Self::Answer, LookupFailed>;
 }
+
+/// The value of a column, as a query keeps it and the driver looks it up (D48).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ColumnValue {
+    /// A key or an ID.
+    Raw(u128),
+    Bool(bool),
+}
+
+/// Raw keys and decoded rows, in key order: `M::Row` inside `Any`.
+pub type StoredRows = Vec<(u128, Box<dyn Any>)>;
+
+/// Where stored rows come from. The driver implements it.
+pub trait RowSource {
+    /// Keys and rows of one collection whose column equals the value, in key order.
+    /// Each row comes back decoded, as `M::Row` inside `Any`.
+    fn rows(
+        &mut self,
+        collection: TypeId,
+        column: &'static str,
+        value: ColumnValue,
+    ) -> Result<StoredRows, LookupFailed>;
+}
+
+/// The stored rows a query reads. Only the framework builds one, so the shell cannot
+/// hand a query rows of its own (D16).
+pub struct Lookup<'a> {
+    source: &'a mut dyn RowSource,
+}
+
+impl<'a> Lookup<'a> {
+    pub(crate) fn new(source: &'a mut dyn RowSource) -> Self {
+        Self { source }
+    }
+
+    /// See `RowSource::rows`.
+    pub fn rows(
+        &mut self,
+        collection: TypeId,
+        column: &'static str,
+        value: ColumnValue,
+    ) -> Result<StoredRows, LookupFailed> {
+        self.source.rows(collection, column, value)
+    }
+}
+
+/// The driver could not answer a query. The driver keeps what went wrong.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LookupFailed;
 
 /// The entities the simulator holds, read-only, for answering a query in memory. Only
 /// the framework builds one.
@@ -36,6 +90,8 @@ pub struct Memory<'a> {
 }
 
 impl<'a> Memory<'a> {
+    // Only the simulator holds entities in memory.
+    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
     pub(crate) fn new(tables: &'a BTreeMap<TypeId, Box<dyn Any>>) -> Self {
         Self { tables }
     }
@@ -70,20 +126,34 @@ impl Needs {
     }
 
     /// The answers over the entities in memory, as the simulator gives them.
+    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
     pub(crate) fn answer_in(self, memory: &Memory<'_>) -> Facts {
         Facts { known: self.queries.into_iter().map(|query| query.answer_boxed(memory)).collect() }
+    }
+
+    /// The answers from stored rows, as the driver gives them.
+    pub(crate) fn answer_from(self, lookup: &mut Lookup<'_>) -> Result<Facts, LookupFailed> {
+        let known = self.queries.into_iter().map(|query| query.answer_stored(lookup)).collect::<Result<_, _>>()?;
+        Ok(Facts { known })
     }
 }
 
 /// A declared query with its type erased.
 trait Need {
+    #[cfg_attr(not(feature = "testing"), allow(dead_code))]
     fn answer_boxed(self: Box<Self>, memory: &Memory<'_>) -> Fact;
+    fn answer_stored(self: Box<Self>, lookup: &mut Lookup<'_>) -> Result<Fact, LookupFailed>;
 }
 
 impl<Q: FactQuery> Need for Q {
     fn answer_boxed(self: Box<Self>, memory: &Memory<'_>) -> Fact {
         let answer = self.answer_in(memory);
         Fact { query: self, answer: Box::new(answer) }
+    }
+
+    fn answer_stored(self: Box<Self>, lookup: &mut Lookup<'_>) -> Result<Fact, LookupFailed> {
+        let answer = self.answer_from(lookup)?;
+        Ok(Fact { query: self, answer: Box::new(answer) })
     }
 }
 

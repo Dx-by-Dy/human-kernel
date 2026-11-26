@@ -8,7 +8,8 @@
 //! - time as an input: [`Instant`], [`Duration`];
 //! - machines: [`Machine`], [`Input`], [`Lifecycle`], named entities [`Named`] and the
 //!   empty type [`Never`];
-//! - facts: [`Needs`] and [`Facts`], with [`FactQuery`] and [`Memory`] for `hk-query`;
+//! - facts: [`Needs`] and [`Facts`], with [`FactQuery`], [`Memory`] and [`Lookup`] for
+//!   `hk-query`;
 //! - decisions: [`record`], [`no_change`], [`ignore`], [`reject`] and [`Decision`];
 //! - where commands go: [`Dispatch`], [`Outgoing`], [`Payload`];
 //! - marker attributes [`rule`] and [`guard`], which generate nothing;
@@ -27,9 +28,6 @@
     clippy::as_conversions,
     clippy::float_arithmetic
 )]
-// Until `hk-driver` exists (step 4 of D37), only the simulator reads decisions, routes
-// and payloads, so without it they look unused.
-#![cfg_attr(not(feature = "testing"), allow(dead_code))]
 
 extern crate alloc;
 
@@ -39,6 +37,7 @@ mod dispatch;
 mod facts;
 mod ids;
 mod machine;
+mod step;
 mod time;
 
 #[cfg(feature = "testing")]
@@ -50,8 +49,8 @@ pub mod __driver;
 pub use class::{Identity, Obligation, Value, Witness};
 pub use decision::{Decision, MalformedDecision, ignore, no_change, record, reject};
 pub use dispatch::{Dispatch, Outgoing, Payload};
-pub use facts::{FactQuery, Facts, Memory, Needs};
+pub use facts::{FactQuery, Facts, Lookup, LookupFailed, Memory, Needs};
 pub use hk_macros::{guard, rule};
-pub use ids::{EntityKey, EventUid, Id, Key};
+pub use ids::{EntityKey, EventUid, Id, Key, MalformedIdentifier};
 pub use machine::{InconsistentLog, Input, Lifecycle, Machine, Named, Never};
 pub use time::{Duration, Instant};

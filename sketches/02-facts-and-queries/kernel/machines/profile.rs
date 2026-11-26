@@ -11,19 +11,23 @@
 
 use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Never, Outgoing, guard};
 use hk::{record, reject, rule};
-use hk_query::{Column, Indexed};
+use hk_query::{Column, Columns, Indexed};
+use serde::{Deserialize, Serialize};
 
 use crate::data::keys::User;
 use crate::data::profile::{CoachProfile, ProfileContext, ProfileName, Spheres};
 
+#[derive(Serialize, Deserialize)]
 pub struct Profile(pub(crate) State);
 
+#[derive(Serialize, Deserialize)]
 pub(crate) enum State {
     /// The owner is kept so that queries can find the profile by user.
     Filled { owner: Key<User>, profile: CoachProfile },
 }
 use State::*;
 
+#[derive(Serialize, Deserialize)]
 pub enum ProfileEvent {
     Rename { actor: Key<User>, name: ProfileName },
     ChooseSpheres { actor: Key<User>, spheres: Spheres },
@@ -131,6 +135,7 @@ impl Dispatch for Profile {
 // ---- the row for queries ----------------------------------------------------------
 
 /// What queries see of a profile: whose it is and what the coach gets.
+#[derive(Serialize, Deserialize)]
 pub struct ProfileRow {
     owner: Key<User>,
     profile: CoachProfile,
@@ -150,6 +155,11 @@ impl Indexed for Profile {
         match &self.0 {
             Filled { owner, profile } => Some(ProfileRow { owner: *owner, profile: profile.clone() }),
         }
+    }
+
+    /// The coach prompt looks up the profile by owner (R-CHAT-7).
+    fn columns() -> Columns<ProfileRow> {
+        Columns::of(PROFILE_OWNER)
     }
 }
 

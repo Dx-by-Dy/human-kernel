@@ -3,13 +3,14 @@
 use alloc::format;
 use alloc::string::String;
 use hk::{Instant, Value, rule};
+use serde::{Deserialize, Serialize};
 
 /// Moscow time is UTC+03:00 with no daylight saving.
 const MOSCOW_OFFSET_SECONDS: i64 = 10_800;
 const DAY_SECONDS: i64 = 86_400;
 
 /// A calendar date in Moscow time.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct MoscowDate {
     days_since_epoch: i64,
 }

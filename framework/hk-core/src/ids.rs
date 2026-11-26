@@ -8,7 +8,8 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
-use serde::{Serialize, Serializer};
+use serde::de::{self, Unexpected, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::class::Identity;
 
@@ -88,7 +89,50 @@ macro_rules! typed_identifier {
                 serializer.collect_str(&self.raw)
             }
         }
+
+        /// From the same decimal string, for the driver's storage (D58).
+        impl<'de, T> Deserialize<'de> for $name<T> {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                deserializer.deserialize_str(Decimal).map(Self::from_raw)
+            }
+        }
+
+        /// An identifier a client sent back, such as `123` in `/orders/123` (D58). Only
+        /// the driver issues a new one; whose it is, the kernel checks like any input.
+        impl<T> TryFrom<&str> for $name<T> {
+            type Error = MalformedIdentifier;
+
+            fn try_from(text: &str) -> Result<Self, MalformedIdentifier> {
+                parse_decimal(text).map(Self::from_raw).ok_or(MalformedIdentifier)
+            }
+        }
     };
+}
+
+/// Text that is not the decimal form of an identifier.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MalformedIdentifier;
+
+/// Digits only: no sign, no spaces, no empty string.
+fn parse_decimal(text: &str) -> Option<u128> {
+    match !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
+        true => text.parse().ok(),
+        false => None,
+    }
+}
+
+struct Decimal;
+
+impl Visitor<'_> for Decimal {
+    type Value = u128;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an identifier as a decimal string")
+    }
+
+    fn visit_str<E: de::Error>(self, text: &str) -> Result<u128, E> {
+        parse_decimal(text).ok_or_else(|| E::invalid_value(Unexpected::Str(text), &self))
+    }
 }
 
 typed_identifier!(Key);
@@ -105,11 +149,16 @@ pub(crate) mod sealed {
     /// other crate can name this trait or call its method.
     pub trait FromRaw {
         fn from_raw(raw: u128) -> Self;
+        fn to_raw(self) -> u128;
     }
 
     impl<T> FromRaw for super::Key<T> {
         fn from_raw(raw: u128) -> Self {
             super::Key::from_raw(raw)
+        }
+
+        fn to_raw(self) -> u128 {
+            self.raw()
         }
     }
 }
@@ -122,5 +171,9 @@ pub struct EventUid(u128);
 impl EventUid {
     pub(crate) const fn from_raw(raw: u128) -> Self {
         Self(raw)
+    }
+
+    pub(crate) const fn raw(self) -> u128 {
+        self.0
     }
 }

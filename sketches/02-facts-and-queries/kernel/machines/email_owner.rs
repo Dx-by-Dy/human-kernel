@@ -12,13 +12,16 @@
 
 use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Named, Never, Outgoing, guard};
 use hk::{ignore, record, reject, rule};
+use serde::{Deserialize, Serialize};
 
 use crate::data::account::{Email, EmailReleased, Registration};
 use crate::data::keys::{EmailAddress, User};
 use crate::machines::account::{Account, AccountEvent};
 
+#[derive(Serialize, Deserialize)]
 pub struct EmailOwner(pub(crate) State);
 
+#[derive(Serialize, Deserialize)]
 pub(crate) enum State {
     /// The address belongs to this account.
     Taken(Key<User>),
@@ -27,6 +30,7 @@ pub(crate) enum State {
 }
 use State::*;
 
+#[derive(Serialize, Deserialize)]
 pub enum EmailOwnerEvent {
     /// Registration with this address. The shell sends it directly.
     Claim(Registration),

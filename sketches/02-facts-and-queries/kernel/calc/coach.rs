@@ -7,6 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use hk::{Duration, Instant, Key, Payload, Witness, rule};
 use hk_query::Rows;
+use serde::{Deserialize, Serialize};
 
 use crate::data::chat::{Accepted, Chat, FeedItem, Pending};
 use crate::data::keys::{ChatSession, MessageId};
@@ -22,6 +23,7 @@ pub(crate) fn answer_deadline(asked_at: Instant) -> Instant {
 }
 
 /// What the risk classifier gets: the text of one message (R-CHAT-5).
+#[derive(Serialize, Deserialize)]
 pub struct RiskCheck {
     session: Key<ChatSession>,
     message: MessageId,
@@ -49,6 +51,7 @@ impl RiskCheck {
 }
 
 /// What the coach model gets (R-CHAT-7).
+#[derive(Serialize, Deserialize)]
 pub struct CoachPrompt {
     session: Key<ChatSession>,
     message: MessageId,
@@ -58,6 +61,7 @@ pub struct CoachPrompt {
 impl Witness for CoachPrompt {}
 impl Payload for CoachPrompt {}
 
+#[derive(Serialize, Deserialize)]
 pub struct PromptLine {
     from_user: bool,
     text: String,

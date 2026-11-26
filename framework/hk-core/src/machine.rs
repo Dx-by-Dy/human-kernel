@@ -4,7 +4,8 @@
 //! `Lifecycle` for its decisions and applications. All business rules of the machine
 //! live in `decide_new` and `decide`; `created` and `evolve` hold none.
 
-use serde::Serialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::class::{Identity, Value};
 use crate::decision::Decision;
@@ -96,3 +97,17 @@ pub struct InconsistentLog;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Never {}
 impl Identity for Never {}
+
+/// So that a machine with `Never` timers can be stored. Nothing is ever written.
+impl Serialize for Never {
+    fn serialize<S: Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+        match *self {}
+    }
+}
+
+/// Stored data never holds a `Never`, so reading one is always an error.
+impl<'de> Deserialize<'de> for Never {
+    fn deserialize<D: Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
+        Err(D::Error::custom("`Never` has no values"))
+    }
+}

@@ -4,11 +4,13 @@
 //! return a unit on its own.
 
 use hk::{Instant, Key, Obligation, Value, Witness, rule};
+use serde::{Deserialize, Serialize};
 
 use super::keys::{ChatSession, MessageId, User};
 use super::time::MoscowDate;
 
 /// A session asks for a unit for one message. Created only by the session machine.
+#[derive(Serialize, Deserialize)]
 pub struct UnitRequest {
     user: Key<User>,
     session: Key<ChatSession>,
@@ -39,6 +41,7 @@ impl UnitRequest {
 
 /// A unit granted for a message. It must not be lost: the session either keeps it
 /// while the message is processed or gives it back (R-TAR-5).
+#[derive(Serialize, Deserialize)]
 pub struct Grant {
     user: Key<User>,
     session: Key<ChatSession>,
@@ -67,7 +70,7 @@ impl Grant {
 }
 
 /// A unit held by a message in a session.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Held {
     user: Key<User>,
     message: MessageId,
@@ -75,6 +78,7 @@ pub struct Held {
 impl Value for Held {}
 
 /// A session gives a unit back. Created only by the session machine.
+#[derive(Serialize, Deserialize)]
 pub struct UnitRelease {
     user: Key<User>,
     message: MessageId,
@@ -102,12 +106,12 @@ impl UnitRelease {
 }
 
 /// Why a unit was refused.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "testing"), derive(PartialEq, Debug))]
 pub struct DenialReason(pub(crate) Reason);
 impl Value for DenialReason {}
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "testing"), derive(PartialEq, Debug))]
 pub(crate) enum Reason {
     /// No access before email confirmation (R-TAR-1, R-CHAT-4).
@@ -135,7 +139,7 @@ impl DenialReason {
 }
 
 /// A refused unit, sent back to the session.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Denial {
     session: Key<ChatSession>,
     message: MessageId,

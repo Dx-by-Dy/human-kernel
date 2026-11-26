@@ -15,6 +15,7 @@
 
 use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Never, Outgoing, guard};
 use hk::{ignore, record, reject, rule};
+use serde::{Deserialize, Serialize};
 
 use crate::data::account::{AccountDeleted, Consent, Email, EmailReleased, PasswordHash, Registration};
 use crate::data::account::{SessionKeys, SessionOpened};
@@ -23,8 +24,10 @@ use crate::data::keys::{ChatSession, User};
 use crate::machines::email_owner::{EmailOwner, EmailOwnerEvent};
 use crate::machines::session::{Session, SessionEvent};
 
+#[derive(Serialize, Deserialize)]
 pub struct Account(pub(crate) State);
 
+#[derive(Serialize, Deserialize)]
 pub(crate) enum State {
     Active {
         email: Email,
@@ -37,6 +40,7 @@ pub(crate) enum State {
 }
 use State::*;
 
+#[derive(Serialize, Deserialize)]
 pub enum AccountEvent {
     /// Routed from the owner of the address, once it is taken for this account.
     Open(Registration),

@@ -11,13 +11,16 @@
 
 use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Named, Never, Outgoing};
 use hk::{ignore, record, rule};
+use serde::{Deserialize, Serialize};
 
 use crate::data::keys::ExternalPayment;
 use crate::data::payment::{PaymentNotice, PaymentOrder, PaymentReport, ProviderPaymentId};
 use crate::machines::subscription::{Subscription, SubscriptionEvent};
 
+#[derive(Serialize, Deserialize)]
 pub struct Payment(pub(crate) State);
 
+#[derive(Serialize, Deserialize)]
 pub(crate) enum State {
     /// Created at the provider, no webhook yet.
     Pending(PaymentOrder),
@@ -26,6 +29,7 @@ pub(crate) enum State {
 }
 use State::*;
 
+#[derive(Serialize, Deserialize)]
 pub enum PaymentEvent {
     /// The executor created the payment at the provider and got its ID.
     Created(PaymentOrder),

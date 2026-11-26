@@ -17,6 +17,7 @@ use hk::{
     Decision, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, guard, ignore, no_change, record,
     rule,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::calc::tariff::{DAILY_LIMIT, trial_end};
 use crate::data::keys::{MessageId, User};
@@ -25,8 +26,10 @@ use crate::data::time::MoscowDate;
 use crate::data::units::{Denial, Grant, UnitRelease, UnitRequest};
 use crate::data::usage::DailyUsage;
 
+#[derive(Serialize, Deserialize)]
 pub struct Access(pub(crate) State);
 
+#[derive(Serialize, Deserialize)]
 pub(crate) enum State {
     /// Unlimited messages until `ends_at` (R-TAR-1).
     Trial { ends_at: Instant },
@@ -37,6 +40,7 @@ pub(crate) enum State {
 }
 use State::*;
 
+#[derive(Serialize, Deserialize)]
 pub enum AccessEvent {
     /// The user confirmed their email. Routed from the account machine.
     EmailConfirmed(Confirmation),
@@ -71,7 +75,7 @@ pub enum AccessCommand {
 }
 use AccessCommand::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AccessTimer {
     TrialEnd,
 }
@@ -79,6 +83,7 @@ impl Identity for AccessTimer {}
 use AccessTimer::*;
 
 /// The access machine never refuses an event: it answers sessions with commands.
+#[derive(Serialize, Deserialize)]
 pub enum Never {}
 
 impl Machine for Access {

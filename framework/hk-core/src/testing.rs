@@ -1,6 +1,7 @@
 //! The simulator: a deterministic driver in memory for business scenarios (D37).
 //!
-//! It runs steps the way the driver will: decision, application, effects. Entities of
+//! It runs each step with the same function as the driver (`step`, D58): decision,
+//! application, effects. Entities of
 //! all machines, the names of named entities, the outbox with routed events, timers and
 //! the clock live in one `Sim`. There is no storage, no concurrency and no real clock:
 //! the test moves time.
@@ -23,12 +24,12 @@ use core::any::{Any, TypeId};
 
 use serde::Serialize;
 
-use crate::decision::{Effect, Outcome};
-use crate::dispatch::{Dispatch, Payload, Routed, Target};
+use crate::dispatch::{Dispatch, Leaving, Payload, Routed};
 use crate::facts::{FactQuery, Memory};
 use crate::ids::sealed::FromRaw;
 use crate::ids::{EventUid, Id, Key};
-use crate::machine::{InconsistentLog, Input, Lifecycle, Machine, Named};
+use crate::machine::{Input, Lifecycle, Machine, Named};
+use crate::step::{StepError, TimerOp, step};
 use crate::time::Instant;
 
 /// A named check over all states of the simulator (D41).
@@ -278,47 +279,29 @@ impl Sim {
         let facts = M::needs(&key, &event).answer_in(&Memory::new(&self.tables));
         let input = Input { uid: EventUid::from_raw(self.next_raw()), key, event, facts, now: self.now };
         let current = self.table_mut::<M>().remove(&key);
-        let decision = match &current {
-            None => M::decide_new(input),
-            Some(state) => state.decide(input),
+        let stepped = match step(current, input) {
+            Ok(stepped) => stepped,
+            Err(StepError::Malformed(malformed)) => panic!("malformed decision: {malformed:?}"),
+            Err(StepError::InconsistentLog) => panic!("inconsistent log: the recorded change does not fit the state"),
         };
-        let (outcome, effects) = match decision.into_parts() {
-            Ok(parts) => parts,
-            Err(malformed) => panic!("malformed decision: {malformed:?}"),
-        };
-
-        let (next, result) = match outcome {
-            Outcome::Record(change) => {
-                let applied = match current {
-                    None => M::created(change),
-                    Some(state) => state.evolve(change),
-                };
-                match applied {
-                    Ok(state) => (Some(state), Ok(())),
-                    Err(InconsistentLog) => panic!("inconsistent log: the recorded change does not fit the state"),
-                }
-            }
-            Outcome::NoChange | Outcome::Ignore => (current, Ok(())),
-            Outcome::Reject(reason) => (current, Err(reason)),
-        };
-        if let Some(state) = next {
+        if let Some(state) = stepped.state {
             self.table_mut::<M>().insert(key, state);
         }
-
-        for effect in effects {
-            match effect {
-                Effect::Emit(command) => self.dispatch::<M>(command),
-                Effect::Schedule(timer, at) => self.schedule::<M>(key, timer, at),
-                Effect::Cancel(timer) => self.cancel::<M>(key, timer),
+        for leaving in stepped.outgoing {
+            match leaving {
+                Leaving::Route(route) => self.outbox.push_back(RoutedEvent { produced_at: self.now, routed: route.0 }),
+                Leaving::Execute(payload) => self.executed.push(payload),
             }
         }
-        result
-    }
-
-    fn dispatch<M: Dispatch>(&mut self, command: M::Command) {
-        match M::dispatch(command).0 {
-            Target::Route(routed) => self.outbox.push_back(RoutedEvent { produced_at: self.now, routed }),
-            Target::Execute(payload) => self.executed.push(payload),
+        for timer in stepped.timers {
+            match timer {
+                TimerOp::Schedule(timer, at) => self.schedule::<M>(key, timer, at),
+                TimerOp::Cancel(timer) => self.cancel::<M>(key, timer),
+            }
+        }
+        match stepped.rejection {
+            Some(reason) => Err(reason),
+            None => Ok(()),
         }
     }
 

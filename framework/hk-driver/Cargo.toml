@@ -1,0 +1,30 @@
+[package]
+name = "hk-driver"
+description = "Driver of human-kernel: steps of kernel machines over SQLite, with the input log, the outbox and timers (D23, D58)."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hk-core = { path = "../hk-core" }
+hk-query = { path = "../hk-query" }
+# Keys, IDs and fresh event UIDs (D58, item 6).
+getrandom = "0.4"
+# The bytes of names of named entities, the same as in the simulator (D51, D57).
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = "1"
+# Stored kernel data (D58, item 1).
+serde_json = "1"
+# Event UIDs from external IDs (D58, item 6).
+sha2 = "0.11"
+
+[dev-dependencies]
+hk-core = { path = "../hk-core", features = ["testing"] }
+serde = { version = "1", features = ["derive"] }
+
+# Measurements to compare before and after a change: `cargo bench -p hk-driver`
+# (see TODO_OPTIMIZATION.md at the repository root).
+[[bench]]
+name = "driver"
+harness = false

@@ -2,11 +2,13 @@
 //! They are witnesses, so the shell cannot start a trial or a subscription on its own.
 
 use hk::{Instant, Key, Witness};
+use serde::{Deserialize, Serialize};
 
 use super::keys::User;
 
 /// The account machine reports that the user confirmed their email.
 #[allow(dead_code)]
+#[derive(Serialize, Deserialize)]
 pub struct Confirmation {
     user: Key<User>,
     at: Instant,
@@ -34,6 +36,7 @@ impl Confirmation {
 
 /// The subscription machine reports that a subscription began or ended.
 #[allow(dead_code)]
+#[derive(Serialize, Deserialize)]
 pub struct SubscriptionNotice {
     user: Key<User>,
 }

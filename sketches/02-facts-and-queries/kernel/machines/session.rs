@@ -21,7 +21,8 @@ use hk::{
     Decision, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Needs, guard, ignore, no_change,
     record, reject, rule,
 };
-use hk_query::{Column, Indexed};
+use hk_query::{Column, Columns, Indexed};
+use serde::{Deserialize, Serialize};
 
 use crate::calc::coach::{CoachPrompt, RiskCheck, answer_deadline, coach_profile, coach_prompt};
 use crate::data::account::{AccountDeleted, SessionOpened};
@@ -32,8 +33,10 @@ use crate::data::text::{CoachText, MessageText};
 use crate::data::units::{Denial, DenialReason, Grant, Held, UnitRelease, UnitRequest};
 use crate::queries::profile_of;
 
+#[derive(Serialize, Deserialize)]
 pub struct Session(pub(crate) State);
 
+#[derive(Serialize, Deserialize)]
 pub(crate) enum State {
     /// Ready for the next message.
     Open(Chat),
@@ -66,6 +69,7 @@ impl State {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum SessionEvent {
     /// The owner's account opened this session (R-CHAT-1). Routed from the account
     /// machine, which keeps the key of every session it opens (D52).
@@ -150,7 +154,7 @@ impl SessionRejection {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum SessionTimer {
     /// The classifier or the coach has to answer about this message by then (R-CHAT-8).
     AnswerDeadline(MessageId),
@@ -368,6 +372,7 @@ impl Lifecycle for Session {
 
 /// What queries see of a session: whose it is, when it was created and its sphere.
 /// Nothing from the feed: no query in the kernel needs it.
+#[derive(Serialize, Deserialize)]
 pub struct SessionRow {
     owner: Key<User>,
     created_at: Instant,
@@ -396,6 +401,11 @@ impl Indexed for Session {
             }
             Deleted { .. } => None,
         }
+    }
+
+    /// The session list looks up by owner (R-CHAT-2).
+    fn columns() -> Columns<SessionRow> {
+        Columns::of(OWNER)
     }
 }
 

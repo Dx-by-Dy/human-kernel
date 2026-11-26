@@ -4,8 +4,8 @@
 
 use hk_core::testing::{Sim, local};
 use hk_core::{
-    Decision, Dispatch, FactQuery, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Memory, Named,
-    Needs, Never, Outgoing, Payload, Value, Witness, ignore, no_change, record, reject,
+    Decision, Dispatch, FactQuery, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Lookup, LookupFailed,
+    Machine, Memory, Named, Needs, Never, Outgoing, Payload, Value, Witness, ignore, no_change, record, reject,
 };
 use serde::{Serialize, Serializer};
 
@@ -58,6 +58,11 @@ impl FactQuery for NotesOf {
             .find(|(key, _)| *key == self.0)
             .map(|(_, probe)| probe.0.clone())
             .unwrap_or_default()
+    }
+
+    /// The simulator never answers from stored rows.
+    fn answer_from(&self, _lookup: &mut Lookup<'_>) -> Result<Vec<&'static str>, LookupFailed> {
+        Err(LookupFailed)
     }
 }
 

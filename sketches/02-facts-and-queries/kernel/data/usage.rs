@@ -2,12 +2,13 @@
 
 use alloc::vec::Vec;
 use hk::{Value, rule};
+use serde::{Deserialize, Serialize};
 
 use super::keys::MessageId;
 use super::time::MoscowDate;
 
 /// Units counted on the most recent Moscow day that had a reservation.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct DailyUsage {
     day: Option<MoscowDate>,
     messages: Vec<MessageId>,

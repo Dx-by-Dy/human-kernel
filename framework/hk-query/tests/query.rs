@@ -5,7 +5,7 @@ use hk_core::testing::{Sim, local};
 use hk_core::{
     Decision, Dispatch, Id, InconsistentLog, Input, Key, Lifecycle, Machine, Needs, Never, Outgoing, ignore, record,
 };
-use hk_query::{Column, Indexed, Query};
+use hk_query::{Column, Columns, Indexed, Query};
 
 enum Person {}
 enum Tickets {}
@@ -94,6 +94,10 @@ impl Indexed for Ticket {
             Status::Closed => Some(TicketRow { owner: self.owner, queue: self.queue, open: false }),
             Status::Withdrawn => None,
         }
+    }
+
+    fn columns() -> Columns<TicketRow> {
+        Columns::of(OWNER).and(QUEUE).and(OPEN)
     }
 }
 
@@ -252,4 +256,14 @@ fn a_decision_reads_a_query_answer_as_a_fact() {
     open(&mut sim, boris, queue);
     sim.accept::<Tally>(anna, TallyEvent::Count);
     assert_eq!(sim.state::<Tally>(anna).map(|tally| tally.0), Some(2));
+}
+
+/// Not in `Ticket::columns`: the driver would have no index for it (D58).
+const UNLISTED: Column<TicketRow, bool> = Column::new("unlisted", |row| row.open);
+
+#[test]
+#[should_panic(expected = "does not list")]
+fn a_query_by_an_unlisted_column_fails() {
+    let (sim, ..) = desk();
+    let _ = sim.answer(Query::<Ticket>::by(UNLISTED, true));
 }

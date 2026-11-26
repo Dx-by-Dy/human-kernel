@@ -5,18 +5,22 @@
 
 use alloc::vec::Vec;
 use hk::{Decision, Dispatch, InconsistentLog, Input, Key, Lifecycle, Machine, Never, Outgoing, record};
+use serde::{Deserialize, Serialize};
 
 use crate::data::keys::User;
 use crate::data::payment::PaymentNotice;
 
+#[derive(Serialize, Deserialize)]
 pub struct Subscription(pub(crate) State);
 
+#[derive(Serialize, Deserialize)]
 pub(crate) enum State {
     /// The notices received so far, in order.
     Notified(Vec<PaymentNotice>),
 }
 use State::*;
 
+#[derive(Serialize, Deserialize)]
 pub enum SubscriptionEvent {
     /// Routed from the payment record, once per payment (R-SUB-9).
     PaymentReported(PaymentNotice),

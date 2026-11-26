@@ -1,7 +1,9 @@
 //! The data of a coaching session (R-CHAT-1).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use hk::{Instant, Key, Value, rule};
+use serde::{Deserialize, Serialize};
 
 use super::keys::{MessageId, User};
 use super::profile::CoachProfile;
@@ -9,11 +11,14 @@ use super::text::{CoachText, MessageText};
 use super::units::{DenialReason, Held};
 
 /// Coaching sphere (R-COM-4). The variants are not visible outside the kernel.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct Sphere(Kind);
 impl Value for Sphere {}
 
-#[derive(Clone, Copy)]
+// review: transport. Written in the form `Sphere::decode` reads.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
 enum Kind {
     Business,
     Career,
@@ -22,6 +27,21 @@ enum Kind {
 }
 
 pub struct UnknownSphere;
+
+impl core::fmt::Display for UnknownSphere {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("unknown sphere")
+    }
+}
+
+// review: construction. Restoring from storage goes through the decoder.
+impl TryFrom<String> for Sphere {
+    type Error = UnknownSphere;
+
+    fn try_from(raw: String) -> Result<Self, UnknownSphere> {
+        Self::decode(&raw)
+    }
+}
 
 impl Sphere {
     // review: construction
@@ -48,7 +68,7 @@ impl Sphere {
 }
 
 /// Owner, sphere, creation instant and the feed of a session.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Chat {
     owner: Key<User>,
     sphere: Sphere,
@@ -58,7 +78,7 @@ pub struct Chat {
 impl Value for Chat {}
 
 /// One entry of the feed as the user sees it.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "testing"), derive(PartialEq, Debug))]
 pub(crate) enum FeedItem {
     Message { id: MessageId, text: MessageText },
@@ -117,7 +137,7 @@ impl Chat {
 
 /// A message waiting for a unit of the daily limit, with the profile as it was when the
 /// message was sent (R-CHAT-7).
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Pending {
     id: MessageId,
     text: MessageText,
@@ -146,6 +166,7 @@ impl Pending {
 
 /// A message that holds a unit and waits for the classifier or the coach. Its text
 /// is already in the feed.
+#[derive(Serialize, Deserialize)]
 pub struct Accepted {
     id: MessageId,
     held: Held,
