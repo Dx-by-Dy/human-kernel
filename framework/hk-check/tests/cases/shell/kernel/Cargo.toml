@@ -1,0 +1,8 @@
+[package]
+name = "shop-kernel"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+hk = { package = "hk-core", path = "../../hk-core" }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }

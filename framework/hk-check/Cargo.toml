@@ -1,0 +1,15 @@
+[package]
+name = "hk-check"
+description = "Check tool of human-kernel: what the compiler cannot check about a kernel and its shell."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Line and column of every finding.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+# Tokens of a node as text, for comparing small forms.
+quote = "1"
+syn = { version = "3", features = ["full", "visit"] }
+# Manifests: dependencies of the kernel and the shell.
+toml = "1"

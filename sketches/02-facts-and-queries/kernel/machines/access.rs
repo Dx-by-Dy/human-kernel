@@ -14,8 +14,8 @@
 //! ```
 
 use hk::{
-    Decision, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, guard, ignore, no_change, record,
-    rule,
+    Decision, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Never, guard, ignore, no_change,
+    record, rule,
 };
 use serde::{Deserialize, Serialize};
 
@@ -82,16 +82,13 @@ pub enum AccessTimer {
 impl Identity for AccessTimer {}
 use AccessTimer::*;
 
-/// The access machine never refuses an event: it answers sessions with commands.
-#[derive(Serialize, Deserialize)]
-pub enum Never {}
-
 impl Machine for Access {
     type Key = Key<User>;
     type Event = AccessEvent;
     type Change = AccessChange;
     type Command = AccessCommand;
     type Timer = AccessTimer;
+    // The access machine never refuses an event: it answers sessions with commands.
     type Rejection = Never;
 
     fn fired(timer: AccessTimer, _due: Instant) -> AccessEvent {

@@ -1,6 +1,6 @@
 //! What the user sees about their access (R-TAR-1, R-TAR-2, R-TAR-7).
 
-use hk::{Instant, rule};
+use hk::{Contract, Instant, rule};
 use serde::Serialize;
 
 use crate::calc::tariff::DAILY_LIMIT;
@@ -21,6 +21,7 @@ pub struct AccessView {
     /// When the daily counter resets, as Unix seconds (R-TAR-2, R-TAR-7).
     pub resets_at: Option<i64>,
 }
+impl Contract for AccessView {}
 
 #[rule("R-TAR-1", "R-TAR-2")]
 pub fn access_view(access: Option<&Access>, now: Instant) -> AccessView {

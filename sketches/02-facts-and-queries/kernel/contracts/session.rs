@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use hk::{Instant, rule};
+use hk::{Contract, Instant, rule};
 use serde::Serialize;
 
 use crate::data::chat::FeedItem;
@@ -18,6 +18,7 @@ pub struct SessionView {
     pub answer_pending: bool,
     pub feed: Vec<FeedEntry>,
 }
+impl Contract for SessionView {}
 
 /// One entry of the feed.
 #[derive(Serialize)]

@@ -7,7 +7,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use hk::{Instant, Key, rule};
+use hk::{Contract, Instant, Key, rule};
 use hk_query::Rows;
 use serde::Serialize;
 
@@ -20,6 +20,7 @@ use crate::machines::session::{Session, SessionRow};
 pub struct SessionList {
     pub groups: Vec<DayGroup>,
 }
+impl Contract for SessionList {}
 
 #[derive(Serialize)]
 pub struct DayGroup {

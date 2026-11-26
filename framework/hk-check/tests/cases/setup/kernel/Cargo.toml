@@ -1,0 +1,13 @@
+[package]
+name = "setup-kernel"
+version = "0.0.0"
+edition = "2024"
+build = "build.rs" #~ hk::B6
+
+[dependencies]
+hk = { package = "hk-core", path = "../../hk-core" }
+serde = "1" #~ hk::B6
+chrono = "0.4" #~ hk::B6
+
+[dev-dependencies]
+proptest = "1"

@@ -46,7 +46,7 @@ pub mod testing;
 #[doc(hidden)]
 pub mod __driver;
 
-pub use class::{Identity, Obligation, Value, Witness};
+pub use class::{Contract, Identity, Obligation, Value, Witness};
 pub use decision::{Decision, MalformedDecision, ignore, no_change, record, reject};
 pub use dispatch::{Dispatch, Outgoing, Payload};
 pub use facts::{FactQuery, Facts, Lookup, LookupFailed, Memory, Needs};
