@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use crate::decision::{Effect, MalformedDecision, Outcome};
+use crate::decision::{Decided, Effect, MalformedDecision, Outcome, Parts};
 use crate::dispatch::{Dispatch, Leaving};
 use crate::machine::{InconsistentLog, Input, Lifecycle, Machine};
 use crate::time::Instant;
@@ -19,6 +19,10 @@ pub struct Stepped<M: Machine> {
     pub state: Option<M>,
     /// Whether the decision recorded a change.
     pub changed: bool,
+    /// Which builder the decision used, for the "why" trace (D65).
+    pub decided: Decided,
+    /// The rules the decision named with `because`, in order (D65).
+    pub rules: Vec<&'static str>,
     /// The reason, if the decision refused the event. A refusal has no effects.
     pub rejection: Option<M::Rejection>,
     /// Commands after `Dispatch`, in the order the decision emitted them.
@@ -49,7 +53,8 @@ pub fn step<M: Lifecycle + Dispatch>(current: Option<M>, input: Input<M>) -> Res
         None => M::decide_new(input),
         Some(state) => state.decide(input),
     };
-    let (outcome, effects) = decision.into_parts().map_err(StepError::Malformed)?;
+    let Parts { outcome, effects, rules } = decision.into_parts().map_err(StepError::Malformed)?;
+    let decided = outcome.decided();
 
     let (state, changed, rejection) = match outcome {
         Outcome::Record(change) => {
@@ -75,5 +80,5 @@ pub fn step<M: Lifecycle + Dispatch>(current: Option<M>, input: Input<M>) -> Res
             Effect::Cancel(timer) => timers.push(TimerOp::Cancel(timer)),
         }
     }
-    Ok(Stepped { state, changed, rejection, outgoing, timers })
+    Ok(Stepped { state, changed, decided, rules, outgoing, timers, rejection })
 }

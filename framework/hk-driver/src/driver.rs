@@ -4,7 +4,7 @@ use std::any::TypeId;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use hk_core::__driver::{entity_key_from_raw, event_uid_from_raw, id_from_raw, key_from_raw, lookup};
+use hk_core::__driver::{Decided, entity_key_from_raw, event_uid_from_raw, id_from_raw, key_from_raw, lookup};
 use hk_core::{Duration, EventUid, FactQuery, Id, Instant, Key, LookupFailed, Machine, Named, Payload};
 use hk_query::Indexed;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -29,6 +29,8 @@ pub(crate) struct Inner {
     pub conn: Mutex<Connection>,
     pub registry: Registry,
     pub clock: Box<dyn Clock>,
+    /// Whether steps write the "why" trace (D65).
+    pub trace: bool,
 }
 
 impl Inner {
@@ -45,6 +47,7 @@ pub struct Builder {
     clock: Box<dyn Clock>,
     registry: Registry,
     errors: Vec<String>,
+    trace: bool,
 }
 
 impl Driver {
@@ -55,6 +58,7 @@ impl Driver {
             clock: Box::new(clock),
             registry: Registry::default(),
             errors: Vec::new(),
+            trace: false,
         }
     }
 }
@@ -98,6 +102,14 @@ impl Builder {
         self
     }
 
+    /// Writes the "why" trace of every step (D65): which builder the decision used, the
+    /// rules it named with `because` and where its commands went. Off by default. It is
+    /// a separate table, so switching it changes neither the input log nor the steps.
+    pub fn trace(mut self) -> Self {
+        self.trace = true;
+        self
+    }
+
     fn add_machine<M: 'static>(mut self, name: &'static str, entry: crate::registry::MachineEntry) -> Self {
         let type_id = TypeId::of::<M>();
         let clash = self.registry.machine_names.insert(name, type_id).is_some()
@@ -124,7 +136,8 @@ impl Builder {
         let conn = Connection::open(&self.path)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
-        let driver = Driver { inner: Inner { conn: Mutex::new(conn), registry: self.registry, clock: self.clock } };
+        let inner = Inner { conn: Mutex::new(conn), registry: self.registry, clock: self.clock, trace: self.trace };
+        let driver = Driver { inner };
         driver.restore()?;
         Ok(driver)
     }
@@ -250,6 +263,35 @@ impl Driver {
         }
     }
 
+    /// The "why" trace of one entity, in the order of its steps (D65). Empty if the
+    /// driver was not built with `trace`, and without the steps from before it was.
+    pub fn trace_of<M: StoredMachine>(&self, key: M::Key) -> Result<Vec<Why>, DriverError> {
+        let conn = self.inner.lock();
+        let machine = self.inner.registry.name_of::<M>()?;
+        let raw = hk_core::__driver::entity_key_to_raw(key);
+        let mut select = conn.prepare(
+            "SELECT t.uid, i.now, t.decided, t.rules, t.commands FROM trace t JOIN input i ON i.uid = t.uid
+             WHERE i.machine = ?1 AND i.key = ?2 ORDER BY t.seq",
+        )?;
+        let mut rows = select.query(params![machine, blob(raw)])?;
+        let mut trace = Vec::new();
+        while let Some(row) = rows.next()? {
+            let uid = crate::ids::from_blob(&row.get::<_, Vec<u8>>(0)?)
+                .ok_or_else(|| DriverError::Data("a malformed event UID".into()))?;
+            let decided: String = row.get(2)?;
+            let list =
+                |text: String| serde_json::from_str::<Vec<String>>(&text).map_err(|e| DriverError::data("a trace", e));
+            trace.push(Why {
+                uid: event_uid_from_raw(uid),
+                at: Instant::from_seconds(row.get(1)?),
+                decided: decided_from(&decided)?,
+                rules: list(row.get(3)?)?,
+                commands: list(row.get(4)?)?,
+            });
+        }
+        Ok(trace)
+    }
+
     /// The answer to a query from stored rows, as a contract gets it (D51, item 4). Facts
     /// of a step are answered by the same code.
     pub fn answer<Q: FactQuery>(&self, query: Q) -> Result<Q::Answer, DriverError> {
@@ -258,6 +300,27 @@ impl Driver {
         let answer = query.answer_from(&mut lookup(&mut rows));
         answer.map_err(|LookupFailed| rows.failure.unwrap_or_else(|| DriverError::Data("a query failed".into())))
     }
+}
+
+/// One step in the "why" trace (D65).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Why {
+    pub uid: EventUid,
+    /// The step time.
+    pub at: Instant,
+    pub decided: Decided,
+    /// The rules the decision named with `because`, in order.
+    pub rules: Vec<String>,
+    /// Where each command went, in order: the registered name of the receiving machine
+    /// or of the executor.
+    pub commands: Vec<String>,
+}
+
+fn decided_from(text: &str) -> Result<Decided, DriverError> {
+    [Decided::Record, Decided::NoChange, Decided::Ignore, Decided::Reject]
+        .into_iter()
+        .find(|decided| decided.as_str() == text)
+        .ok_or_else(|| DriverError::Data(format!("an unknown outcome {text:?} in the trace")))
 }
 
 /// How a step ended for the sender.

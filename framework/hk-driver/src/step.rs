@@ -8,8 +8,8 @@ use std::any::{Any, TypeId};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use hk_core::__driver::{
-    ColumnValue, Leaving, RowSource, StoredRows, TimerOp, To, entity_key_to_raw, event_uid_to_raw, facts_from, lookup,
-    step,
+    ColumnValue, Decided, Leaving, RowSource, StoredRows, TimerOp, To, entity_key_to_raw, event_uid_to_raw, facts_from,
+    lookup, step,
 };
 use hk_core::{EventUid, Input, LookupFailed};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -97,6 +97,9 @@ pub(crate) fn step_in<M: StoredMachine>(
         ],
     )?;
     if let Some(reason) = stepped.rejection {
+        if inner.trace {
+            write_trace(conn, &uid_blob, stepped.decided, &stepped.rules, &[])?;
+        }
         return Ok(Sent::Rejected(reason));
     }
 
@@ -112,8 +115,12 @@ pub(crate) fn step_in<M: StoredMachine>(
         }
     }
 
+    let mut commands = Vec::new();
     for leaving in stepped.outgoing {
-        store_leaving(&inner.registry, conn, machine, raw_key, now.seconds(), leaving)?;
+        commands.push(store_leaving(&inner.registry, conn, machine, raw_key, now.seconds(), leaving)?);
+    }
+    if inner.trace {
+        write_trace(conn, &uid_blob, stepped.decided, &stepped.rules, &commands)?;
     }
     for timer in stepped.timers {
         match timer {
@@ -138,7 +145,23 @@ pub(crate) fn step_in<M: StoredMachine>(
     Ok(Sent::Done)
 }
 
+/// One step of the "why" trace (D65).
+fn write_trace(
+    conn: &Connection,
+    uid: &[u8],
+    decided: Decided,
+    rules: &[&'static str],
+    commands: &[&'static str],
+) -> Result<(), DriverError> {
+    conn.execute(
+        "INSERT INTO trace (uid, decided, rules, commands) VALUES (?1, ?2, ?3, ?4)",
+        params![uid, decided.as_str(), json!(rules).to_string(), json!(commands).to_string()],
+    )?;
+    Ok(())
+}
+
 /// A routed event or a command into the outbox, in the order the decision emitted it.
+/// Returns the name of the target, for the trace.
 fn store_leaving(
     registry: &Registry,
     conn: &Connection,
@@ -146,7 +169,7 @@ fn store_leaving(
     key: u128,
     now: i64,
     leaving: Leaving,
-) -> Result<(), DriverError> {
+) -> Result<&'static str, DriverError> {
     let (kind, target, target_key, target_name, body) = match leaving {
         Leaving::Route(route) => {
             let entry = registry.machine(route.machine())?;
@@ -162,7 +185,7 @@ fn store_leaving(
             };
             ("route", entry.name, target_key, target_name, (entry.encode_event)(event.as_ref())?)
         }
-        Leaving::Execute(payload) => {
+        Leaving::Execute(payload, _) => {
             let entry = registry
                 .executors
                 .get(&payload.as_ref().type_id())
@@ -175,7 +198,7 @@ fn store_leaving(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![now, machine, blob(key), kind, target, target_key, target_name, body],
     )?;
-    Ok(())
+    Ok(target)
 }
 
 /// The key of a name of a named entity (D51). The first time a name is seen and

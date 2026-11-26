@@ -38,7 +38,7 @@ impl Outgoing {
 
     /// Data for the shell executor of this payload type.
     pub fn execute<P: Payload>(payload: P) -> Self {
-        Self(Leaving::Execute(Box::new(payload)))
+        Self(Leaving::Execute(Box::new(payload), short_type_name::<P>()))
     }
 }
 
@@ -48,8 +48,9 @@ impl Outgoing {
 pub enum Leaving {
     /// An event for another entity.
     Route(Route),
-    /// Data for the executor of its type: the payload, still typed inside `Any`.
-    Execute(Box<dyn Any>),
+    /// Data for the executor of its type: the payload, still typed inside `Any`, and the
+    /// name of its type for the "why" trace (D65).
+    Execute(Box<dyn Any>, &'static str),
 }
 
 /// A routed event together with its receiver.
@@ -61,10 +62,22 @@ impl Route {
         self.0.machine()
     }
 
+    /// The name of the receiver's type, for the "why" trace (D65).
+    pub fn machine_name(&self) -> &'static str {
+        self.0.machine_name()
+    }
+
     /// The receiver and the event, still typed inside `Any`.
     pub fn into_parts(self) -> (To, Box<dyn Any>) {
         self.0.into_parts()
     }
+}
+
+/// The last segment of a type's path: `Order` for `shop::orders::Order`.
+pub(crate) fn short_type_name<T: ?Sized>() -> &'static str {
+    let full = core::any::type_name::<T>();
+    let plain = full.split('<').next().unwrap_or(full);
+    plain.rsplit("::").next().unwrap_or(plain)
 }
 
 /// The receiver of a routed event.
@@ -78,6 +91,8 @@ pub enum To {
 /// A routed event with the machine type erased.
 pub(crate) trait Routed {
     fn machine(&self) -> TypeId;
+
+    fn machine_name(&self) -> &'static str;
 
     fn into_parts(self: Box<Self>) -> (To, Box<dyn Any>);
 
@@ -93,6 +108,10 @@ struct RouteTo<M: Machine> {
 impl<M: Lifecycle + Dispatch> Routed for RouteTo<M> {
     fn machine(&self) -> TypeId {
         TypeId::of::<M>()
+    }
+
+    fn machine_name(&self) -> &'static str {
+        short_type_name::<M>()
     }
 
     fn into_parts(self: Box<Self>) -> (To, Box<dyn Any>) {
@@ -113,6 +132,10 @@ struct RouteToName<M: Named> {
 impl<M: Named + Lifecycle + Dispatch> Routed for RouteToName<M> {
     fn machine(&self) -> TypeId {
         TypeId::of::<M>()
+    }
+
+    fn machine_name(&self) -> &'static str {
+        short_type_name::<M>()
     }
 
     fn into_parts(self: Box<Self>) -> (To, Box<dyn Any>) {

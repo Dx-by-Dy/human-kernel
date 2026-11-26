@@ -174,8 +174,8 @@ impl Machine for Session {
         TimerFired(timer)
     }
 
-    // R-CHAT-7: a message takes the sender's profile with it, for the coach prompt. The
-    // sender is the only user the event names; the owner check comes in `decide`.
+    // A message takes the sender's profile with it, for the coach prompt. The
+    // sender is the only user the event names; the owner check comes in `decide` (R-CHAT-7).
     fn needs(_session: &Key<ChatSession>, event: &SessionEvent) -> Needs {
         match event {
             SendMessage { actor, .. } => Needs::query(profile_of(*actor)),
@@ -226,8 +226,10 @@ impl Lifecycle for Session {
     #[rule("R-CHAT-1")]
     fn decide_new(input: Input<Self>) -> Decision<Self> {
         match input.event {
-            // R-CHAT-1: the account opened this session for its owner.
-            Create(opened) => record(Created { owner: opened.owner(), sphere: opened.sphere(), at: opened.at() }),
+            // The account opened this session for its owner.
+            Create(opened) => {
+                record(Created { owner: opened.owner(), sphere: opened.sphere(), at: opened.at() }).because("R-CHAT-1")
+            }
             SendMessage { .. } => reject(NoSuchSession),
             // A unit for a session that does not exist is not needed and goes back.
             UnitGranted(grant) => no_change().emit(ReleaseUnit(UnitRelease::returning(grant))),
@@ -247,53 +249,66 @@ impl Lifecycle for Session {
     #[rule("R-CHAT-3", "R-CHAT-4", "R-CHAT-5", "R-CHAT-6", "R-CHAT-8", "R-TAR-5", "R-ACC-9")]
     fn decide(&self, input: Input<Self>) -> Decision<Self> {
         match (&self.0, input.event) {
-            // R-CHAT-4: only the owner writes to a session, in any state (README, finding 5).
-            (state, SendMessage { actor, .. }) if !owned_by(state, &actor) => reject(NotYourSession),
-            // R-CHAT-4: the message waits for a unit of the daily limit.
-            // R-CHAT-7: with the profile as it is now.
+            // Only the owner writes to a session, in any state (README, finding 5).
+            (state, SendMessage { actor, .. }) if !owned_by(state, &actor) => {
+                reject(NotYourSession).because("R-CHAT-4")
+            }
+            // The message waits for a unit of the daily limit,
+            // with the profile as it is now.
             (Open(chat), SendMessage { actor, message, text }) => {
                 let profile = coach_profile(input.facts.get(&profile_of(actor)));
                 let request = UnitRequest::new(chat.owner(), input.key, message, input.now);
-                record(MessageSubmitted(Pending::new(message, text, profile))).emit(RequestUnit(request))
+                record(MessageSubmitted(Pending::new(message, text, profile)))
+                    .because("R-CHAT-4")
+                    .because("R-CHAT-7")
+                    .emit(RequestUnit(request))
             }
-            // R-CHAT-4: one message at a time.
-            (Reserving(..) | Assessing(..) | Answering(..), SendMessage { .. }) => reject(MessageInFlight),
-            // R-CHAT-3: a deleted session takes no messages.
-            (Deleted { .. }, SendMessage { .. }) => reject(NoSuchSession),
+            // One message at a time.
+            (Reserving(..) | Assessing(..) | Answering(..), SendMessage { .. }) => {
+                reject(MessageInFlight).because("R-CHAT-4")
+            }
+            // A deleted session takes no messages.
+            (Deleted { .. }, SendMessage { .. }) => reject(NoSuchSession).because("R-CHAT-3"),
 
             // A repeated `Create` is routed, and a routed event is never refused (D45, item 4).
             (Open(_) | Reserving(..) | Assessing(..) | Answering(..) | Deleted { .. }, Create(_)) => ignore(),
 
-            // R-CHAT-5, R-CHAT-8: with a unit, the message goes to the risk classifier first.
+            // With a unit, the message goes to the risk classifier first.
             (Reserving(_, pending), UnitGranted(grant)) if awaits_unit(pending, grant.message()) => {
                 record(MessageAccepted(grant.hold()))
+                    .because("R-CHAT-5")
+                    .because("R-CHAT-8")
                     .emit(AssessRisk(RiskCheck::new(input.key, pending)))
                     .schedule(AnswerDeadline(pending.id()), answer_deadline(input.now))
             }
-            // R-TAR-5: a unit for any other message is not needed and goes back.
+            // A unit for any other message is not needed and goes back.
             (Open(_) | Reserving(..) | Assessing(..) | Answering(..) | Deleted { .. }, UnitGranted(grant)) => {
-                no_change().emit(ReleaseUnit(UnitRelease::returning(grant)))
+                no_change().because("R-TAR-5").emit(ReleaseUnit(UnitRelease::returning(grant)))
             }
 
-            // R-TAR-7: the refusal and its reason appear in the feed.
+            // The refusal and its reason appear in the feed.
             (Reserving(_, pending), UnitDenied(denial)) if awaits_unit(pending, denial.message()) => {
-                record(MessageRejected(denial.reason()))
+                record(MessageRejected(denial.reason())).because("R-TAR-7")
             }
             (Open(_) | Reserving(..) | Assessing(..) | Answering(..) | Deleted { .. }, UnitDenied(_)) => ignore(),
 
-            // R-CHAT-5, R-TAR-5: a crisis gets the fixed help message, no coaching, and the unit goes back.
+            // A crisis gets the fixed help message, no coaching, and the unit goes back.
             (Assessing(_, accepted), RiskAssessed { message, verdict: RiskVerdict(Crisis) })
                 if awaits_answer(accepted, message) =>
             {
                 record(CrisisAnswered)
+                    .because("R-CHAT-5")
+                    .because("R-TAR-5")
                     .emit(ReleaseUnit(UnitRelease::of(accepted.held())))
                     .cancel(AnswerDeadline(message))
             }
-            // R-CHAT-6, R-CHAT-8: a safe message goes to the coach, who gets its own 300 seconds.
+            // A safe message goes to the coach, who gets its own 300 seconds.
             (Assessing(chat, accepted), RiskAssessed { message, verdict: RiskVerdict(Safe) })
                 if awaits_answer(accepted, message) =>
             {
                 record(RiskCleared)
+                    .because("R-CHAT-6")
+                    .because("R-CHAT-8")
                     .emit(AskCoach(coach_prompt(input.key, chat, accepted)))
                     .schedule(AnswerDeadline(message), answer_deadline(input.now))
             }
@@ -304,38 +319,46 @@ impl Lifecycle for Session {
             }
             (Open(_) | Reserving(..) | Assessing(..) | Answering(..) | Deleted { .. }, CoachReplied { .. }) => ignore(),
 
-            // R-CHAT-6, R-TAR-5: a failed reply marks the message failed and gives the unit back.
+            // A failed reply marks the message failed and gives the unit back.
             (Answering(_, accepted), CoachFailed { message }) if awaits_answer(accepted, message) => {
                 record(MessageFailed)
+                    .because("R-CHAT-6")
+                    .because("R-TAR-5")
                     .emit(ReleaseUnit(UnitRelease::of(accepted.held())))
                     .cancel(AnswerDeadline(message))
             }
             (Open(_) | Reserving(..) | Assessing(..) | Answering(..) | Deleted { .. }, CoachFailed { .. }) => ignore(),
 
-            // R-CHAT-8, R-TAR-5: no answer in time counts as a failure and gives the unit back.
+            // No answer in time counts as a failure and gives the unit back.
             (Assessing(_, accepted) | Answering(_, accepted), TimerFired(AnswerDeadline(message)))
                 if awaits_answer(accepted, message) =>
             {
-                record(MessageFailed).emit(ReleaseUnit(UnitRelease::of(accepted.held())))
+                record(MessageFailed)
+                    .because("R-CHAT-8")
+                    .because("R-TAR-5")
+                    .emit(ReleaseUnit(UnitRelease::of(accepted.held())))
             }
             (
                 Open(_) | Reserving(..) | Assessing(..) | Answering(..) | Deleted { .. },
                 TimerFired(AnswerDeadline(_)),
             ) => ignore(),
 
-            // R-CHAT-3: only the owner deletes a session, in any state.
-            (state, Delete { actor }) if !owned_by(state, &actor) => reject(NotYourSession),
+            // Only the owner deletes a session, in any state.
+            (state, Delete { actor }) if !owned_by(state, &actor) => reject(NotYourSession).because("R-CHAT-3"),
             (Open(_) | Reserving(..), Delete { .. }) => record(SessionDeleted),
-            // R-CHAT-3, R-TAR-5: a message in flight gives its unit back; its late answers are ignored.
+            // A message in flight gives its unit back; its late answers are ignored.
             (Assessing(_, accepted) | Answering(_, accepted), Delete { .. }) => record(SessionDeleted)
+                .because("R-CHAT-3")
+                .because("R-TAR-5")
                 .emit(ReleaseUnit(UnitRelease::of(accepted.held())))
                 .cancel(AnswerDeadline(accepted.id())),
             (Deleted { .. }, Delete { .. }) => reject(NoSuchSession),
 
-            // R-ACC-9: the same when the owner's account goes. A purge from another account is ignored.
+            // The same when the owner's account goes. A purge from another account is ignored.
             (state, Purge(deleted)) if !purged_by_owner(state, &deleted) => ignore(),
-            (Open(_) | Reserving(..), Purge(_)) => record(SessionDeleted),
+            (Open(_) | Reserving(..), Purge(_)) => record(SessionDeleted).because("R-ACC-9"),
             (Assessing(_, accepted) | Answering(_, accepted), Purge(_)) => record(SessionDeleted)
+                .because("R-ACC-9")
                 .emit(ReleaseUnit(UnitRelease::of(accepted.held())))
                 .cancel(AnswerDeadline(accepted.id())),
             (Deleted { .. }, Purge(_)) => ignore(),
@@ -392,7 +415,7 @@ impl SessionRow {
 impl Indexed for Session {
     type Row = SessionRow;
 
-    // R-CHAT-3, R-ACC-9: a deleted session is in no list.
+    // A deleted session is in no list (R-CHAT-3, R-ACC-9).
     #[rule("R-CHAT-2", "R-CHAT-3", "R-ACC-9")]
     fn row(&self) -> Option<SessionRow> {
         match &self.0 {

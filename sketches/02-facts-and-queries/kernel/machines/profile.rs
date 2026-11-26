@@ -80,13 +80,17 @@ impl Lifecycle for Profile {
             {
                 reject(NotYourProfile)
             }
-            // R-PRF-2: any step can come first; the skipped ones stay empty.
-            Rename { name, .. } => record(Started { owner: input.key, profile: CoachProfile::empty().with_name(name) }),
+            // Any step can come first; the skipped ones stay empty.
+            Rename { name, .. } => {
+                record(Started { owner: input.key, profile: CoachProfile::empty().with_name(name) }).because("R-PRF-2")
+            }
             ChooseSpheres { spheres, .. } => {
                 record(Started { owner: input.key, profile: CoachProfile::empty().with_spheres(spheres) })
+                    .because("R-PRF-2")
             }
             Describe { context, .. } => {
                 record(Started { owner: input.key, profile: CoachProfile::empty().with_context(context) })
+                    .because("R-PRF-2")
             }
         }
     }
@@ -99,10 +103,10 @@ impl Lifecycle for Profile {
             {
                 reject(NotYourProfile)
             }
-            // R-PRF-2: the user can change any field later.
-            (Filled { .. }, Rename { name, .. }) => record(Renamed(name)),
-            (Filled { .. }, ChooseSpheres { spheres, .. }) => record(SpheresChosen(spheres)),
-            (Filled { .. }, Describe { context, .. }) => record(Described(context)),
+            // The user can change any field later.
+            (Filled { .. }, Rename { name, .. }) => record(Renamed(name)).because("R-PRF-2"),
+            (Filled { .. }, ChooseSpheres { spheres, .. }) => record(SpheresChosen(spheres)).because("R-PRF-2"),
+            (Filled { .. }, Describe { context, .. }) => record(Described(context)).because("R-PRF-2"),
         }
     }
 

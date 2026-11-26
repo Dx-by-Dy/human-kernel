@@ -8,7 +8,7 @@ use std::thread;
 
 use hk_core::Key;
 use hk_core::testing::Sim;
-use hk_driver::{Driver, DriverError, KernelError, ManualClock, Sent};
+use hk_driver::{Decided, Driver, DriverError, KernelError, ManualClock, Sent};
 use hk_query::Query;
 use probe::*;
 
@@ -44,6 +44,47 @@ fn an_event_with_a_known_uid_is_dropped() {
     let refused = driver.uid_of("webhook", "evt_2");
     assert!(matches!(driver.send::<Probe>(refused, probe, Refuse).unwrap(), Sent::Rejected(Refused)));
     assert!(matches!(driver.send::<Probe>(refused, probe, Refuse).unwrap(), Sent::Duplicate));
+}
+
+#[test]
+fn the_trace_is_off_by_default() {
+    let (driver, ..) = fresh("trace-off");
+    let probe = driver.new_key();
+    send(&driver, probe, Note("one".into()));
+    assert!(driver.trace_of::<Probe>(probe).unwrap().is_empty());
+}
+
+#[test]
+fn with_trace_each_step_says_why() {
+    let path = database("trace-on");
+    let clock = ManualClock::starting_at(at(0));
+    let heard = Heard::default();
+    let driver = builder(&path, &clock, &heard).trace().start().unwrap();
+    let (probe, other) = (driver.new_key(), driver.new_key());
+    send(&driver, probe, Note("one".into()));
+    send(&driver, probe, Relay(other, "two".into()));
+    assert!(matches!(send(&driver, probe, Refuse), Sent::Rejected(Refused)));
+    driver.run_until_idle().unwrap();
+
+    let why = |key| -> Vec<(Decided, Vec<String>, Vec<String>)> {
+        driver
+            .trace_of::<Probe>(key)
+            .unwrap()
+            .into_iter()
+            .map(|step| (step.decided, step.rules, step.commands))
+            .collect()
+    };
+    let strings = |items: &[&str]| -> Vec<String> { items.iter().map(|item| item.to_string()).collect() };
+    assert_eq!(
+        why(probe),
+        [
+            (Decided::Record, strings(&["R-NOTE-1"]), vec![]),
+            (Decided::NoChange, strings(&["R-RELAY-1", "R-NOTE-1"]), strings(&["probe"])),
+            (Decided::Reject, strings(&["R-REFUSE-1"]), vec![]),
+        ]
+    );
+    // The routed event is a step of the receiver, traced under its own key.
+    assert_eq!(why(other), [(Decided::Record, strings(&["R-NOTE-1"]), vec![])]);
 }
 
 #[test]

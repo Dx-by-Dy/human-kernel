@@ -24,6 +24,9 @@
 //!   committed together with closing the command (D58, item 10);
 //! - facts and contract answers come from stored rows, built by the framework (D16, D49).
 //!
+//! With [`Builder::trace`] each step also writes the "why" trace (D65), read with
+//! [`Driver::trace_of`].
+//!
 //! Kernel data is stored as JSON through serde (D58, item 1); names of named entities
 //! as their `postcard` bytes (D51, D57).
 
@@ -39,8 +42,9 @@ mod step;
 mod work;
 
 pub use clock::{Clock, ManualClock, SystemClock};
-pub use driver::{Builder, Delivery, Driver, Progress, Reply, Retry, Sent, Stuck};
+pub use driver::{Builder, Delivery, Driver, Progress, Reply, Retry, Sent, Stuck, Why};
 pub use error::{DriverError, KernelError};
+pub use hk_core::__driver::Decided;
 
 use hk_core::{Dispatch, Lifecycle, Machine};
 

@@ -109,18 +109,19 @@ impl Lifecycle for Account {
             // An account is opened once: its address was taken for this key only.
             (Active { .. } | Deleted, Open(_)) => ignore(),
 
-            // R-CHAT-1: a session belongs to the user who opens it, in the sphere chosen now.
+            // A session belongs to the user who opens it, in the sphere chosen now.
             (Active { .. } | Deleted, CreateSession { actor, .. }) if !is_self(input.key, actor) => {
-                reject(NotYourAccount)
+                reject(NotYourAccount).because("R-CHAT-1")
             }
             (Active { .. }, CreateSession { session, sphere, .. }) => record(SessionAdded(session))
                 .emit(OpenSession(session, SessionOpened::new(input.key, sphere, input.now))),
-            // R-ACC-9: a deleted account opens no sessions.
-            (Deleted, CreateSession { .. }) => reject(NoSuchAccount),
+            // A deleted account opens no sessions.
+            (Deleted, CreateSession { .. }) => reject(NoSuchAccount).because("R-ACC-9"),
 
             (Active { .. } | Deleted, Delete { actor }) if !is_self(input.key, actor) => reject(NotYourAccount),
-            // R-ACC-9: profile and sessions are deleted, the email can be registered again.
+            // Profile and sessions are deleted, the email can be registered again.
             (Active { email, sessions, .. }, Delete { .. }) => record(Removed)
+                .because("R-ACC-9")
                 .emit(ReleaseEmail(email.clone(), EmailReleased::new(input.key)))
                 .emit_each(sessions.iter().map(|session| DeleteSession(session, AccountDeleted::new(input.key)))),
             (Deleted, Delete { .. }) => reject(NoSuchAccount),

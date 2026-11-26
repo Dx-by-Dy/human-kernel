@@ -10,6 +10,11 @@
 //! (D49): unique and the same in every run, but key order is not issue order. So a
 //! kernel that takes key order for creation order fails its scenarios.
 //!
+//! The simulator keeps the "why" trace of every step (D65): which machine decided, on
+//! what, with which builder and rules, and where its commands went. `trace_off` stops
+//! it. When the simulator fails a test, the message ends with the last steps of the
+//! trace.
+//!
 //! A scenario fails by panicking, like any Rust test. The simulator panics on what the
 //! driver would refuse to commit: a malformed decision, an inconsistent log, a failed
 //! invariant, a routed event or a timer that a machine rejects.
@@ -19,12 +24,16 @@
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::any::{Any, TypeId};
+use core::fmt;
 
 use serde::Serialize;
 
-use crate::dispatch::{Dispatch, Leaving, Payload, Routed};
+pub use crate::decision::Decided;
+use crate::dispatch::{Dispatch, Leaving, Payload, Routed, short_type_name};
 use crate::facts::{FactQuery, Memory};
 use crate::ids::sealed::FromRaw;
 use crate::ids::{EventUid, Id, Key};
@@ -34,6 +43,65 @@ use crate::time::{Duration, Instant};
 
 /// A named check over all states of the simulator (D41).
 type Invariant = (&'static str, fn(&Sim) -> bool);
+
+/// How many steps of the trace a failure message shows.
+const TRACE_TAIL: usize = 10;
+
+/// One step in the "why" trace (D65).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Traced {
+    /// The step time.
+    pub at: Instant,
+    /// The type name of the machine that decided.
+    pub machine: &'static str,
+    /// The key of the entity, shortened for reading: the first eight hex digits.
+    pub key: String,
+    /// What the event was: sent by the shell, routed, or a timer firing.
+    pub cause: Cause,
+    pub decided: Decided,
+    /// The rules the decision named with `because`.
+    pub rules: Vec<&'static str>,
+    /// Where each command went, in order: the receiving machine of a route or the
+    /// payload type of a command for an executor.
+    pub commands: Vec<&'static str>,
+    /// How many timers the step scheduled and cancelled.
+    pub scheduled: usize,
+    pub cancelled: usize,
+}
+
+/// Where the event of a step came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cause {
+    Sent,
+    Routed,
+    Timer,
+}
+
+impl fmt::Display for Traced {
+    /// `2026-11-20 07:00 Order 1a2b3c4d sent: record because R-ORD-2 -> Shipment, Stock; schedule 1`,
+    /// the time in UTC.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let cause = match self.cause {
+            Cause::Sent => "sent",
+            Cause::Routed => "routed",
+            Cause::Timer => "timer",
+        };
+        write!(f, "{} {} {} {cause}: {}", utc(self.at), self.machine, self.key, self.decided.as_str())?;
+        if !self.rules.is_empty() {
+            write!(f, " because {}", self.rules.join(", "))?;
+        }
+        if !self.commands.is_empty() {
+            write!(f, " -> {}", self.commands.join(", "))?;
+        }
+        if self.scheduled > 0 {
+            write!(f, "; schedule {}", self.scheduled)?;
+        }
+        if self.cancelled > 0 {
+            write!(f, "; cancel {}", self.cancelled)?;
+        }
+        Ok(())
+    }
+}
 
 pub struct Sim {
     now: Instant,
@@ -53,6 +121,8 @@ pub struct Sim {
     /// Data handed to shell executors, in order.
     executed: Vec<Box<dyn Any>>,
     invariants: Vec<Invariant>,
+    /// The "why" trace, while it is on (D65).
+    trace: Option<Vec<Traced>>,
 }
 
 struct RoutedEvent {
@@ -83,7 +153,7 @@ where
     M: Lifecycle + Dispatch,
 {
     fn fire(self: Box<Self>, sim: &mut Sim, due: Instant) {
-        sim.step_without_sender::<M>(self.key, M::fired(self.timer, due), "a timer firing");
+        sim.step_without_sender::<M>(self.key, M::fired(self.timer, due), Cause::Timer, "a timer firing");
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -104,6 +174,7 @@ impl Sim {
             timers: Vec::new(),
             executed: Vec::new(),
             invariants: Vec::new(),
+            trace: Some(Vec::new()),
         }
     }
 
@@ -127,7 +198,7 @@ impl Sim {
     where
         M: Lifecycle + Dispatch,
     {
-        let result = self.step::<M>(to, event);
+        let result = self.step::<M>(to, event, Cause::Sent);
         if self.outbox.is_empty() {
             self.check_invariants();
         }
@@ -140,7 +211,7 @@ impl Sim {
         M: Lifecycle + Dispatch,
     {
         if self.send::<M>(to, event).is_err() {
-            panic!("the event was rejected");
+            self.fail("the event was rejected");
         }
     }
 
@@ -159,7 +230,7 @@ impl Sim {
         M: Named + Lifecycle + Dispatch,
     {
         if self.send_named::<M>(name, event).is_err() {
-            panic!("the event was rejected");
+            self.fail("the event was rejected");
         }
     }
 
@@ -235,13 +306,30 @@ impl Sim {
         self.check_invariants();
     }
 
+    /// The "why" trace so far (D65): one entry per step, in order. Empty after
+    /// `trace_off`.
+    pub fn trace(&self) -> &[Traced] {
+        self.trace.as_deref().unwrap_or_default()
+    }
+
+    /// Stops keeping the trace and drops what was kept, for long scenarios where it is
+    /// not wanted.
+    pub fn trace_off(&mut self) {
+        self.trace = None;
+    }
+
+    /// The trace as text, one step per line.
+    pub fn render_trace(&self) -> String {
+        self.trace().iter().map(|step| format!("{step}\n")).collect()
+    }
+
     // ---- steps ----------------------------------------------------------------------
 
     pub(crate) fn deliver_routed<M>(&mut self, to: M::Key, event: M::Event)
     where
         M: Lifecycle + Dispatch,
     {
-        self.step_without_sender::<M>(to, event, "a routed event");
+        self.step_without_sender::<M>(to, event, Cause::Routed, "a routed event");
     }
 
     pub(crate) fn deliver_named<M>(&mut self, to: M::Name, event: M::Event)
@@ -249,7 +337,7 @@ impl Sim {
         M: Named + Lifecycle + Dispatch,
     {
         let key = self.key_of_name::<M>(&to);
-        self.step_without_sender::<M>(key, event, "a routed event");
+        self.step_without_sender::<M>(key, event, Cause::Routed, "a routed event");
     }
 
     /// The key of a name; the first time a name is seen, a new key (D51).
@@ -276,16 +364,16 @@ impl Sim {
 
     /// A step for an event that nobody waits for an answer to. A rejection would go
     /// nowhere, so the simulator treats it as an error of the kernel.
-    fn step_without_sender<M>(&mut self, to: M::Key, event: M::Event, what: &str)
+    fn step_without_sender<M>(&mut self, to: M::Key, event: M::Event, cause: Cause, what: &str)
     where
         M: Lifecycle + Dispatch,
     {
-        if self.step::<M>(to, event).is_err() {
-            panic!("{what} was rejected, but it has no sender to get the rejection");
+        if self.step::<M>(to, event, cause).is_err() {
+            self.fail(&format!("{what} was rejected, but it has no sender to get the rejection"));
         }
     }
 
-    fn step<M>(&mut self, key: M::Key, event: M::Event) -> Result<(), M::Rejection>
+    fn step<M>(&mut self, key: M::Key, event: M::Event, cause: Cause) -> Result<(), M::Rejection>
     where
         M: Lifecycle + Dispatch,
     {
@@ -295,16 +383,40 @@ impl Sim {
         let current = self.table_mut::<M>().remove(&key);
         let stepped = match step(current, input) {
             Ok(stepped) => stepped,
-            Err(StepError::Malformed(malformed)) => panic!("malformed decision: {malformed:?}"),
-            Err(StepError::InconsistentLog) => panic!("inconsistent log: the recorded change does not fit the state"),
+            Err(StepError::Malformed(malformed)) => self.fail(&format!("malformed decision: {malformed:?}")),
+            Err(StepError::InconsistentLog) => {
+                self.fail("inconsistent log: the recorded change does not fit the state")
+            }
         };
+        if let Some(trace) = &mut self.trace {
+            let commands = stepped
+                .outgoing
+                .iter()
+                .map(|leaving| match leaving {
+                    Leaving::Route(route) => route.machine_name(),
+                    Leaving::Execute(_, kind) => kind,
+                })
+                .collect();
+            let scheduled = stepped.timers.iter().filter(|op| matches!(op, TimerOp::Schedule(..))).count();
+            trace.push(Traced {
+                at: self.now,
+                machine: short_type_name::<M>(),
+                key: short_key(key.to_raw()),
+                cause,
+                decided: stepped.decided,
+                rules: stepped.rules.clone(),
+                commands,
+                scheduled,
+                cancelled: stepped.timers.len().saturating_sub(scheduled),
+            });
+        }
         if let Some(state) = stepped.state {
             self.table_mut::<M>().insert(key, state);
         }
         for leaving in stepped.outgoing {
             match leaving {
                 Leaving::Route(route) => self.outbox.push_back(RoutedEvent { produced_at: self.now, routed: route.0 }),
-                Leaving::Execute(payload) => self.executed.push(payload),
+                Leaving::Execute(payload, _) => self.executed.push(payload),
             }
         }
         for timer in stepped.timers {
@@ -384,10 +496,26 @@ impl Sim {
     fn check_invariants(&self) {
         for (name, holds) in &self.invariants {
             if !holds(self) {
-                panic!("invariant failed: {name}");
+                self.fail(&format!("invariant failed: {name}"));
             }
         }
     }
+
+    /// Fails the test with the message and the last steps of the trace.
+    fn fail(&self, message: &str) -> ! {
+        let trace = self.trace();
+        if trace.is_empty() {
+            panic!("{message}");
+        }
+        let tail: String =
+            trace.iter().skip(trace.len().saturating_sub(TRACE_TAIL)).map(|step| format!("\n  {step}")).collect();
+        panic!("{message}\nlast steps:{tail}");
+    }
+}
+
+/// The first eight hex digits of a raw key: enough to tell entities apart when reading.
+fn short_key(raw: u128) -> String {
+    format!("{:08x}", raw >> 96)
 }
 
 /// A fixed permutation of `u128` (D49): distinct counts give distinct numbers, in an
@@ -431,6 +559,30 @@ fn parse_local_seconds(time: &str) -> Option<i64> {
         && (0..=23).contains(&hour)
         && (0..=59).contains(&minute);
     valid.then(|| days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60)
+}
+
+/// An instant as `2026-11-20 07:00` in UTC, for the trace.
+#[allow(clippy::arithmetic_side_effects)]
+fn utc(at: Instant) -> String {
+    let seconds = at.seconds();
+    let (days, of_day) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", of_day / 3600, of_day % 3600 / 60)
+}
+
+/// The date of a day counted from 1970-01-01 (Howard Hinnant's `civil_from_days`).
+#[allow(clippy::arithmetic_side_effects)]
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 { month_from_march + 3 } else { month_from_march - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 /// Days from 1970-01-01 to a date of the proleptic Gregorian calendar

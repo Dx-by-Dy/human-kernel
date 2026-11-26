@@ -63,21 +63,21 @@ impl Machine for Loan {
 impl Lifecycle for Loan {
     fn decide_new(input: Input<Self>) -> Decision<Self> { //~ hk::E4
         match input.event {
-            // R-LOAN-1: a loan starts with its amount.
-            LoanEvent::Take(_) => record(1),
-            // R-LOAN-9: invented. //~ hk::E1
-            LoanEvent::Repay(_) => ignore(),
-            // QUESTION-1: nobody cancels for now.
-            LoanEvent::Cancel => reject(LoanRejection::NotAllowed),
+            // A loan starts with its amount.
+            LoanEvent::Take(_) => record(1).because("R-LOAN-1"),
+            LoanEvent::Repay(_) => ignore().because("R-LOAN-9"), //~ hk::E1
+            // Nobody cancels for now.
+            LoanEvent::Cancel => reject(LoanRejection::NotAllowed).because("QUESTION-1"),
         }
     }
 
     #[rule("R-LOAN-2", "R-LOAN-7", "PROPOSED-7", "R-loan-3")] //~ hk::E1 hk::E2 hk::E1
     fn decide(&self, input: Input<Self>) -> Decision<Self> {
         match input.event {
-            // R-LOAN-2, R-LOAN-1: repaid in full.
-            LoanEvent::Repay(_) => record(0),
-            LoanEvent::Take(_) | LoanEvent::Cancel => ignore(),
+            LoanEvent::Repay(_) => record(0).because("R-LOAN-2").because("R-LOAN-1"),
+            // R-LOAN-1: a comment is not a mark. //~ hk::E5
+            LoanEvent::Take(_) => ignore().because(RULE), //~ hk::E1
+            LoanEvent::Cancel => ignore(),
         }
     }
 
@@ -89,6 +89,8 @@ impl Lifecycle for Loan {
         Ok(Loan(change))
     }
 }
+
+const RULE: &str = "R-LOAN-1";
 
 /// A calculation without its rule.
 pub fn interest(amount: Amount) -> Amount { //~ hk::E4

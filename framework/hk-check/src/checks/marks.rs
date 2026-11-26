@@ -1,17 +1,21 @@
-//! E1–E4. Rule marks: they name rules that exist, marks of the model have their
-//! entries, the reviewer gets the list of those marks, and the elements that need a
-//! mark have one (D10, D39, D40, D61, item 5).
+//! E1–E5. Rule marks: they name rules that exist, marks of the model have their
+//! entries, the reviewer gets the list of those marks, the elements that need a mark
+//! have one, and no mark hides in a comment (D10, D39, D40, D61, item 5, D65).
+//!
+//! A mark is `#[rule(..)]` on an item or `.because(..)` on the builder in an arm of a
+//! decision. A comment that looks like a mark (`// R-ORD-2: ...`) is an error: nothing
+//! reads it at run time, so it would say one thing while the trace says another.
 
 use std::collections::BTreeSet;
 
 use syn::visit::Visit;
-use syn::{Item, Visibility};
+use syn::{Expr, Item, Lit, Visibility};
 
 use super::Sink;
 use crate::kernel::{KernelIndex, methods};
 use crate::report::ModelMark;
 use crate::source::Crate;
-use crate::syntax::{has_receiver, place_of, rule_ids};
+use crate::syntax::{compact, has_receiver, peel_expr, place_of, rule_ids};
 
 /// What the marks are checked against: the IDs of the requirements and the text of
 /// the questions file. `None` when the file is missing.
@@ -62,7 +66,27 @@ pub fn check(krate: &Crate, index: &KernelIndex, sources: &Sources, sink: &mut S
             found.push((krate.modules[module].file, place, id, text));
         }
     }
-    // Marks in comments over match arms: `// R-ORD-2, R-ORD-3: ...`.
+    // Marks in `.because(..)`.
+    for (module, items) in sink.kernel_code() {
+        let mut collector = BecauseCalls::default();
+        for item in items {
+            collector.visit_item(item);
+        }
+        for (place, id, text) in collector.found {
+            found.push((krate.modules[module].file, place, id, text));
+        }
+        let file = sink.file_of(module);
+        for place in collector.not_literal {
+            sink.push(
+                "E1",
+                &file,
+                place,
+                "`because` without a string literal".into(),
+                "write the rule ID itself, `.because(\"R-ORD-2\")`, so the tool can check it against the requirements",
+            );
+        }
+    }
+    // Comments that look like marks: `// R-ORD-2, R-ORD-3: ...`.
     for file in crate::source::code_files(krate) {
         let source = &krate.files[file];
         for (number, line) in source.text.lines().enumerate() {
@@ -70,11 +94,15 @@ pub fn check(krate: &Crate, index: &KernelIndex, sources: &Sources, sink: &mut S
             if source.is_test_line(line_number) {
                 continue;
             }
-            if let Some((ids, text)) = comment_mark(line) {
+            if let Some((ids, _)) = comment_mark(line) {
                 let column = line.len() - line.trim_start().len() + 1;
-                for id in ids {
-                    found.push((file, (line_number, column), id, text.clone()));
-                }
+                sink.push(
+                    "E5",
+                    &source.path,
+                    (line_number, column),
+                    format!("a rule mark in a comment: {}", ids.join(", ")),
+                    "a comment is not a mark: on an arm of a decision write `.because(\"R-...\")` on its builder, on an item `#[rule(\"R-...\")]`; keep the explanation as a comment without the ID",
+                );
             }
         }
     }
@@ -172,6 +200,56 @@ impl<'a> Visit<'a> for RuleAttrs {
     fn visit_item_const(&mut self, item: &'a syn::ItemConst) {
         self.add(&item.attrs, format!("const {}", item.ident));
         syn::visit::visit_item_const(self, item);
+    }
+}
+
+/// `.because("..")` calls, with the arm or function they are in as the text for the
+/// reviewer's list.
+#[derive(Default)]
+struct BecauseCalls {
+    found: Vec<((usize, usize), String, String)>,
+    not_literal: Vec<(usize, usize)>,
+    /// Where the visitor is: the function, then the pattern of the arm.
+    context: Vec<String>,
+}
+
+impl<'a> Visit<'a> for BecauseCalls {
+    fn visit_item_fn(&mut self, item: &'a syn::ItemFn) {
+        self.context.push(format!("fn {}", item.sig.ident));
+        syn::visit::visit_item_fn(self, item);
+        self.context.pop();
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'a syn::ImplItemFn) {
+        self.context.push(format!("fn {}", item.sig.ident));
+        syn::visit::visit_impl_item_fn(self, item);
+        self.context.pop();
+    }
+
+    fn visit_arm(&mut self, arm: &'a syn::Arm) {
+        self.context.push(format!("arm {}", compact(&arm.pat)));
+        syn::visit::visit_arm(self, arm);
+        self.context.pop();
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
+        if call.method == "because" && call.args.len() == 1 {
+            let literal = match peel_expr(&call.args[0]) {
+                Expr::Lit(lit) => match &lit.lit {
+                    Lit::Str(text) => Some(text),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match literal {
+                Some(text) => {
+                    let what = self.context.last().cloned().unwrap_or_default();
+                    self.found.push((place_of(text), text.value(), what));
+                }
+                None => self.not_literal.push(place_of(&call.args[0])),
+            }
+        }
+        syn::visit::visit_expr_method_call(self, call);
     }
 }
 

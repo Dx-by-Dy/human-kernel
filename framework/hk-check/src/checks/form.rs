@@ -287,6 +287,18 @@ impl<'a> Visit<'a> for Applications<'a> {
     }
 }
 
+/// The receiver under any `.because(..)` calls: `no_change().because(..).emit(..)` is
+/// `no_change()` with an effect.
+fn without_because(expr: &Expr) -> &Expr {
+    let mut expr = peel_expr(expr);
+    while let Expr::MethodCall(call) = expr
+        && call.method == "because"
+    {
+        expr = peel_expr(&call.receiver);
+    }
+    expr
+}
+
 /// A3: every `no_change()` and those followed by an effect.
 #[derive(Default)]
 struct NoChangeFinder {
@@ -297,7 +309,7 @@ struct NoChangeFinder {
 impl<'a> Visit<'a> for NoChangeFinder {
     fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
         if EFFECTS.contains(&call.method.to_string().as_str())
-            && let Expr::Call(inner) = peel_expr(&call.receiver)
+            && let Expr::Call(inner) = without_because(&call.receiver)
             && called_name(inner).as_deref() == Some("no_change")
         {
             self.with_effects.push(place_of(inner));

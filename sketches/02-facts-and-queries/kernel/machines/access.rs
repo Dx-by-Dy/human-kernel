@@ -116,18 +116,20 @@ impl Lifecycle for Access {
     #[rule("R-TAR-1", "R-CHAT-4", "R-SUB-2")]
     fn decide_new(input: Input<Self>) -> Decision<Self> {
         match input.event {
-            // R-TAR-1: the trial starts at confirmation, not when the notice is processed.
+            // The trial starts at confirmation, not when the notice is processed.
             EmailConfirmed(confirmation) => {
                 let ends_at = trial_end(confirmation.at());
-                record(TrialStarted { ends_at }).schedule(TrialEnd, ends_at)
+                record(TrialStarted { ends_at }).because("R-TAR-1").schedule(TrialEnd, ends_at)
             }
-            // R-TAR-1, R-CHAT-4: no access before email confirmation.
-            UnitRequested(request) => no_change().emit(DenyUnit(Denial::email_not_confirmed(request))),
+            // No access before email confirmation.
+            UnitRequested(request) => {
+                no_change().because("R-TAR-1").because("R-CHAT-4").emit(DenyUnit(Denial::email_not_confirmed(request)))
+            }
             UnitReleased(_) => ignore(),
-            // R-SUB-2: a checkout needs a confirmed email, so a subscription comes first
+            // A checkout needs a confirmed email, so a subscription comes first
             // only when its notice overtook the confirmation in the queue. The user is
             // confirmed: access starts subscribed, without a trial.
-            SubscriptionStarted(_) => record(SubscriptionBegan),
+            SubscriptionStarted(_) => record(SubscriptionBegan).because("R-SUB-2"),
             SubscriptionEnded(_) => ignore(),
             TimerFired(_) => ignore(),
         }
@@ -137,37 +139,43 @@ impl Lifecycle for Access {
     fn decide(&self, input: Input<Self>) -> Decision<Self> {
         match (&self.0, input.event) {
             (Trial { .. } | Free(_), EmailConfirmed(_)) => ignore(),
-            // R-SUB-2: a confirmation that arrives after the subscription starts no trial.
-            (Subscribed, EmailConfirmed(_)) => ignore(),
+            // A confirmation that arrives after the subscription starts no trial.
+            (Subscribed, EmailConfirmed(_)) => ignore().because("R-SUB-2"),
 
-            // R-TAR-1, R-TAR-3, R-SUB-1: unlimited regimes grant every unit without counting it.
-            (Trial { .. } | Subscribed, UnitRequested(request)) => no_change().emit(GrantUnit(Grant::new(request))),
-            // R-TAR-2, R-TAR-6: a free unit counts on the Moscow day the message was sent.
+            // Unlimited regimes grant every unit without counting it.
+            (Trial { .. } | Subscribed, UnitRequested(request)) => no_change()
+                .because("R-TAR-1")
+                .because("R-TAR-3")
+                .because("R-SUB-1")
+                .emit(GrantUnit(Grant::new(request))),
+            // A free unit counts on the Moscow day the message was sent.
             (Free(usage), UnitRequested(request)) if has_unit_left(usage, request.sent_on()) => {
                 let usage = usage.reserve(request.sent_on(), request.message());
-                record(UnitReserved(usage)).emit(GrantUnit(Grant::new(request)))
+                record(UnitReserved(usage)).because("R-TAR-2").because("R-TAR-6").emit(GrantUnit(Grant::new(request)))
             }
-            // R-TAR-7: the limit is used up until the end of that day.
-            (Free(_), UnitRequested(request)) => no_change().emit(DenyUnit(Denial::limit_reached(request))),
+            // The limit is used up until the end of that day.
+            (Free(_), UnitRequested(request)) => {
+                no_change().because("R-TAR-7").emit(DenyUnit(Denial::limit_reached(request)))
+            }
 
-            // R-TAR-5: a returned unit counts again only while it is still counted.
+            // A returned unit counts again only while it is still counted.
             (Free(usage), UnitReleased(release)) if still_counted(usage, release.message()) => {
-                record(UnitReturned(usage.without(release.message())))
+                record(UnitReturned(usage.without(release.message()))).because("R-TAR-5")
             }
             (Trial { .. } | Subscribed | Free(_), UnitReleased(_)) => ignore(),
 
-            // R-SUB-4: subscribing during the trial ends the trial.
-            (Trial { .. }, SubscriptionStarted(_)) => record(SubscriptionBegan).cancel(TrialEnd),
+            // Subscribing during the trial ends the trial.
+            (Trial { .. }, SubscriptionStarted(_)) => record(SubscriptionBegan).because("R-SUB-4").cancel(TrialEnd),
             (Free(_), SubscriptionStarted(_)) => record(SubscriptionBegan),
             (Subscribed, SubscriptionStarted(_)) => ignore(),
 
-            // R-TAR-8: after a subscription ends the free counter starts empty: neither
+            // After a subscription ends the free counter starts empty: neither
             // messages sent under the subscription nor free units used before it count.
-            (Subscribed, SubscriptionEnded(_)) => record(SubscriptionLapsed),
+            (Subscribed, SubscriptionEnded(_)) => record(SubscriptionLapsed).because("R-TAR-8"),
             (Trial { .. } | Free(_), SubscriptionEnded(_)) => ignore(),
 
-            // R-TAR-1: after 72 hours the user moves to the free regime.
-            (Trial { .. }, TimerFired(TrialEnd)) => record(TrialEnded),
+            // After 72 hours the user moves to the free regime.
+            (Trial { .. }, TimerFired(TrialEnd)) => record(TrialEnded).because("R-TAR-1"),
             (Subscribed | Free(_), TimerFired(TrialEnd)) => ignore(),
         }
     }
@@ -182,7 +190,7 @@ impl Lifecycle for Access {
 
     fn evolve(self, change: AccessChange) -> Result<Self, InconsistentLog> {
         let next = match (self.0, change) {
-            // R-TAR-3: the free counter starts empty, trial messages are not in it.
+            // The free counter starts empty, trial messages are not in it (R-TAR-3).
             (Trial { .. }, TrialEnded) => Free(DailyUsage::empty()),
             (Trial { .. } | Free(_), SubscriptionBegan) => Subscribed,
             (Subscribed, SubscriptionLapsed) => Free(DailyUsage::empty()),

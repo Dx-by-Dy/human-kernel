@@ -90,8 +90,10 @@ impl Lifecycle for EmailOwner {
     #[rule("R-ACC-2")]
     fn decide_new(input: Input<Self>) -> Decision<Self> {
         match input.event {
-            // R-ACC-2: the first registration with an address takes it.
-            Claim(registration) => record(Claimed(registration.user())).emit(OpenAccount(registration)),
+            // The first registration with an address takes it.
+            Claim(registration) => {
+                record(Claimed(registration.user())).because("R-ACC-2").emit(OpenAccount(registration))
+            }
             Release(_) => ignore(),
         }
     }
@@ -99,10 +101,12 @@ impl Lifecycle for EmailOwner {
     #[rule("R-ACC-2", "R-ACC-9")]
     fn decide(&self, input: Input<Self>) -> Decision<Self> {
         match (&self.0, input.event) {
-            // R-ACC-2: two accounts cannot have the same normalized email.
-            (Taken(_), Claim(_)) => reject(EmailTaken),
-            // R-ACC-9: the email of a deleted account can be registered again.
-            (Free, Claim(registration)) => record(Claimed(registration.user())).emit(OpenAccount(registration)),
+            // Two accounts cannot have the same normalized email.
+            (Taken(_), Claim(_)) => reject(EmailTaken).because("R-ACC-2"),
+            // The email of a deleted account can be registered again.
+            (Free, Claim(registration)) => {
+                record(Claimed(registration.user())).because("R-ACC-9").emit(OpenAccount(registration))
+            }
             (Taken(owner), Release(release)) if released_by_owner(*owner, &release) => record(Released),
             // A release from an earlier owner comes after the address was taken again.
             (Taken(_) | Free, Release(_)) => ignore(),

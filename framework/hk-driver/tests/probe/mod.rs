@@ -10,7 +10,7 @@ use hk_core::{
     Decision, Dispatch, Duration, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Machine, Named, Needs,
     Never, Outgoing, Payload, Value, Witness, ignore, no_change, record, reject,
 };
-use hk_driver::{Driver, ManualClock, Reply, Retry, Sent};
+use hk_driver::{Builder, Driver, ManualClock, Reply, Retry, Sent};
 use hk_query::{Column, Columns, Indexed, Query};
 use serde::{Deserialize, Serialize};
 
@@ -97,12 +97,12 @@ impl Machine for Probe {
 
 pub fn probe_decides(input: Input<Probe>) -> Decision<Probe> {
     match input.event {
-        Note(note) => record(vec![note]),
+        Note(note) => record(vec![note]).because("R-NOTE-1"),
         Fill(count, length) => record(vec!["x".repeat(length as usize); count as usize]),
         RelayMany(other, count) => {
             no_change().emit_each((0..count).map(|n| ProbeCommand::NoteOther(other, n.to_string())))
         }
-        Refuse => reject(Refused),
+        Refuse => reject(Refused).because("R-REFUSE-1"),
         Remind(at) => no_change().schedule(Tick::Tick, at),
         Forget => no_change().cancel(Tick::Tick),
         // A kernel may compare the due time with the step time (D59, item 8).
@@ -110,7 +110,9 @@ pub fn probe_decides(input: Input<Probe>) -> Decision<Probe> {
             0 => record(vec!["tick".into()]),
             late => record(vec![format!("tick late by {late}")]),
         },
-        Relay(other, note) => no_change().emit(ProbeCommand::NoteOther(other, note)),
+        Relay(other, note) => {
+            no_change().because("R-RELAY-1").because("R-NOTE-1").emit(ProbeCommand::NoteOther(other, note))
+        }
         RelayRefuse(other) => no_change().emit(ProbeCommand::RefuseOther(other)),
         Say(text) => no_change().emit(ProbeCommand::Speak(Words { to: input.key, text })),
         Spoken(text) => record(vec![format!("spoken {text}")]),
@@ -417,6 +419,11 @@ pub fn database_in(dir: &Path, test: &str) -> PathBuf {
 pub type Heard = Arc<Mutex<Vec<String>>>;
 
 pub fn start(path: &Path, clock: &ManualClock, heard: &Heard) -> Driver {
+    builder(path, clock, heard).start().unwrap()
+}
+
+/// The wiring of the probe machines, before `start`.
+pub fn builder(path: &Path, clock: &ManualClock, heard: &Heard) -> Builder {
     let heard = heard.clone();
     Driver::open(path, clock.clone())
         .machine::<Probe>("probe")
@@ -434,8 +441,6 @@ pub fn start(path: &Path, clock: &ManualClock, heard: &Heard) -> Driver {
                 _ => Ok(Reply::to::<Probe>(words.to, Spoken(words.text.clone()))),
             }
         })
-        .start()
-        .unwrap()
 }
 
 pub fn fresh_in(dir: &Path, test: &str) -> (Driver, ManualClock, Heard, PathBuf) {

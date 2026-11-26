@@ -88,10 +88,10 @@ impl Lifecycle for Order {
     #[rule("R-ORD-1")]
     fn decide_new(input: Input<Self>) -> Decision<Self> {
         match input.event {
-            // R-ORD-1: a placed order waits for its payment.
-            Place { customer, amount } => {
-                record(OrderChange::Placed { customer, amount }).schedule(OrderTimer::PaymentDue, input.now)
-            }
+            // A placed order waits for its payment.
+            Place { customer, amount } => record(OrderChange::Placed { customer, amount })
+                .because("R-ORD-1")
+                .schedule(OrderTimer::PaymentDue, input.now),
             Reserved(reservation) => no_change().emit(OrderCommand::Release(Release::of(reservation))),
             Cancel { .. } => reject(OrderRejection::NotYours),
             TimerFired(_) => ignore(),
@@ -101,22 +101,27 @@ impl Lifecycle for Order {
     #[rule("R-ORD-2", "R-ORD-3", "PROPOSED-1")]
     fn decide(&self, input: Input<Self>) -> Decision<Self> {
         match (&self.0, input.event) {
-            // R-ORD-3: only the customer cancels, in any state.
-            (state, Cancel { actor }) if !owns(state, &actor) => reject(OrderRejection::NotYours),
+            // Only the customer cancels, in any state.
+            (state, Cancel { actor }) if !owns(state, &actor) => reject(OrderRejection::NotYours).because("R-ORD-3"),
             (Placed { .. }, Cancel { .. }) => record(OrderChange::Cancelled).cancel(OrderTimer::PaymentDue),
             (Paid { .. }, Cancel { .. }) => reject(OrderRejection::AlreadyPaid),
             (Cancelled { .. }, Cancel { .. }) => ignore(),
-            // R-ORD-2: the reserved stock ships with the order.
+            // The reserved stock ships with the order.
             (Placed { .. }, Reserved(reservation)) => {
                 let request = ShipRequest::new(input.key, reservation);
-                record(OrderChange::Paid).emit(OrderCommand::Ship(request)).cancel(OrderTimer::PaymentDue)
+                record(OrderChange::Paid)
+                    .because("R-ORD-2")
+                    .emit(OrderCommand::Ship(request))
+                    .cancel(OrderTimer::PaymentDue)
             }
+            // Stock reserved for an order that does not ship goes back; the mark before
+            // the effect keeps `no_change()` with its effect.
             (Paid { .. } | Cancelled { .. }, Reserved(reservation)) => {
-                no_change().emit(OrderCommand::Release(Release::of(reservation)))
+                no_change().because("R-ORD-2").emit(OrderCommand::Release(Release::of(reservation)))
             }
             (Placed { .. } | Paid { .. } | Cancelled { .. }, Place { .. }) => ignore(),
-            // PROPOSED-1: an order not paid in time is cancelled.
-            (Placed { .. }, TimerFired(OrderTimer::PaymentDue)) => record(OrderChange::Cancelled),
+            // An order not paid in time is cancelled.
+            (Placed { .. }, TimerFired(OrderTimer::PaymentDue)) => record(OrderChange::Cancelled).because("PROPOSED-1"),
             (Paid { .. } | Cancelled { .. }, TimerFired(OrderTimer::PaymentDue)) => ignore(),
         }
     }

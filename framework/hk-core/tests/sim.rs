@@ -2,7 +2,7 @@
 //! The kernel rules (no `_`, guards only through `#[guard]`) do not apply here: this is
 //! a test of the framework, not a kernel.
 
-use hk_core::testing::{Sim, local};
+use hk_core::testing::{Cause, Decided, Sim, local};
 use hk_core::{
     Decision, Dispatch, Duration, FactQuery, Identity, InconsistentLog, Input, Instant, Key, Lifecycle, Lookup,
     LookupFailed, Machine, Memory, Named, Needs, Never, Outgoing, Payload, Value, Witness, ignore, no_change, record,
@@ -129,12 +129,12 @@ impl Lifecycle for Probe {
             Note(note) => record(ProbeChange::Noted(note)),
             IgnoreWithEffect => ignore().emit(ProbeCommand::Speak(Words("lost"))),
             NoChangeAlone => no_change(),
-            Refuse => reject(Refused),
+            Refuse => reject(Refused).because("R-REFUSE-1"),
             Remind(at) => no_change().schedule(Reminder::Tick, at),
             Forget => no_change().cancel(Reminder::Tick),
-            Ping(other) => no_change().emit(ProbeCommand::PingOther(other)),
+            Ping(other) => no_change().because("R-PING-1").emit(ProbeCommand::PingOther(other)),
             AskToRefuse(other) => no_change().emit(ProbeCommand::RefuseOther(other)),
-            Pinged => record(ProbeChange::Noted("pinged")),
+            Pinged => record(ProbeChange::Noted("pinged")).because("R-PING-2"),
             Say(words) => no_change().emit(ProbeCommand::Speak(Words(words))),
             SayAll(words) => no_change().emit_each(words.into_iter().map(|words| ProbeCommand::Speak(Words(words)))),
             Relay(other, note) => no_change().emit(ProbeCommand::NoteOther(other, note)),
@@ -307,6 +307,51 @@ fn a_change_that_does_not_fit_fails() {
     let mut sim = Sim::starting_at(at("2026-01-01 10:00"));
     let probe = sim.new_key::<Thing>();
     sim.accept::<Probe>(probe, Note("before creation"));
+}
+
+#[test]
+fn the_trace_says_why_each_step_was_taken() {
+    let (mut sim, probe) = sim_with_probe("2026-01-01 10:00");
+    let other = sim.new_key::<Thing>();
+    sim.accept::<Probe>(other, Create);
+    sim.accept::<Probe>(probe, Ping(other));
+    sim.deliver_all();
+    assert!(sim.send::<Probe>(probe, Refuse).is_err());
+
+    let steps: Vec<_> =
+        sim.trace().iter().map(|step| (step.cause, step.decided, step.rules.clone(), step.commands.clone())).collect();
+    assert_eq!(
+        steps,
+        [
+            (Cause::Sent, Decided::Record, vec![], vec![]),
+            (Cause::Sent, Decided::Record, vec![], vec![]),
+            (Cause::Sent, Decided::NoChange, vec!["R-PING-1"], vec!["Probe"]),
+            (Cause::Routed, Decided::Record, vec!["R-PING-2"], vec![]),
+            (Cause::Sent, Decided::Reject, vec!["R-REFUSE-1"], vec![]),
+        ]
+    );
+    let line = sim.trace()[2].to_string();
+    assert!(line.starts_with("2026-01-01 10:00 Probe "), "{line}");
+    assert!(line.ends_with(" sent: no_change because R-PING-1 -> Probe"), "{line}");
+}
+
+#[test]
+fn the_trace_can_be_switched_off() {
+    let (mut sim, probe) = sim_with_probe("2026-01-01 10:00");
+    sim.trace_off();
+    sim.accept::<Probe>(probe, Note("after"));
+    assert!(sim.trace().is_empty());
+    assert_eq!(sim.render_trace(), "");
+}
+
+#[test]
+#[should_panic(expected = "routed: reject because R-REFUSE-1")]
+fn a_failure_ends_with_the_last_steps_of_the_trace() {
+    let (mut sim, probe) = sim_with_probe("2026-01-01 10:00");
+    let other = sim.new_key::<Thing>();
+    sim.accept::<Probe>(other, Create);
+    sim.accept::<Probe>(probe, AskToRefuse(other));
+    sim.deliver_all();
 }
 
 #[test]

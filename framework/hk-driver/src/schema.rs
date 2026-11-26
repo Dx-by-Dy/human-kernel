@@ -43,6 +43,16 @@ CREATE TABLE IF NOT EXISTS input (
     now INTEGER NOT NULL,
     outcome TEXT NOT NULL);
 
+-- The why trace (D65), only when the driver was built with `trace`: what each step
+-- decided and why. Kept apart from the input log, so the flag changes neither the log
+-- nor how a step runs. seq is the order of steps.
+CREATE TABLE IF NOT EXISTS trace (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid BLOB NOT NULL UNIQUE REFERENCES input (uid),
+    decided TEXT NOT NULL,
+    rules TEXT NOT NULL,
+    commands TEXT NOT NULL);
+
 -- The outbox (D23): routed events and commands, in the order of their steps.
 CREATE TABLE IF NOT EXISTS outbox (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

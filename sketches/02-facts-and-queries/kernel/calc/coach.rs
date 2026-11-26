@@ -124,8 +124,8 @@ fn prompt_line(item: &FeedItem) -> Option<PromptLine> {
     match item {
         FeedItem::Message { text, .. } => Some(PromptLine { from_user: true, text: text.to_plain() }),
         FeedItem::Reply { text, .. } => Some(PromptLine { from_user: false, text: text.to_plain() }),
-        // R-CHAT-7: the user's text of every message, a crisis one included, stays in
-        // later prompts as a Message entry; crisis help and status marks are not sent.
+        // The user's text of every message, a crisis one included, stays in
+        // later prompts as a Message entry; crisis help and status marks are not sent (R-CHAT-7).
         FeedItem::CrisisHelp { .. } | FeedItem::Rejected { .. } | FeedItem::Failed { .. } => None,
     }
 }

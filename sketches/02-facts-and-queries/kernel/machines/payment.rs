@@ -71,9 +71,9 @@ impl Lifecycle for Payment {
     fn decide_new(input: Input<Self>) -> Decision<Self> {
         match input.event {
             Created(order) => record(Opened(order)),
-            // R-SUB-9: a webhook for an unknown payment ID is ignored; the input log keeps it.
-            // QUESTION-4: a webhook that overtakes `Created` is lost the same way.
-            Reported(_) => ignore(),
+            // A webhook for an unknown payment ID is ignored; the input log keeps it.
+            // A webhook that overtakes `Created` is lost the same way.
+            Reported(_) => ignore().because("R-SUB-9").because("QUESTION-4"),
         }
     }
 
@@ -82,10 +82,12 @@ impl Lifecycle for Payment {
         match (&self.0, input.event) {
             // The executor may report the same payment twice: delivery is at least once.
             (Pending(_) | Notified, Created(_)) => ignore(),
-            // R-SUB-9: the first webhook goes to the payer's subscription, which judges it.
-            (Pending(order), Reported(report)) => record(Passed).emit(Notify(PaymentNotice::new(order, report))),
-            // R-SUB-9: a repeated webhook for a processed payment is ignored.
-            (Notified, Reported(_)) => ignore(),
+            // The first webhook goes to the payer's subscription, which judges it.
+            (Pending(order), Reported(report)) => {
+                record(Passed).because("R-SUB-9").emit(Notify(PaymentNotice::new(order, report)))
+            }
+            // A repeated webhook for a processed payment is ignored.
+            (Notified, Reported(_)) => ignore().because("R-SUB-9"),
         }
     }
 

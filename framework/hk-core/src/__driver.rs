@@ -9,6 +9,7 @@
 use crate::facts::{Facts, Lookup, LookupFailed, Needs};
 use crate::ids::{EntityKey, EventUid, Id, Key};
 
+pub use crate::decision::Decided;
 pub use crate::dispatch::{Leaving, Route, To};
 pub use crate::facts::{ColumnValue, RowSource, StoredRows};
 pub use crate::step::{StepError, Stepped, TimerOp, step};
