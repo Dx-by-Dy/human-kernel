@@ -16,6 +16,7 @@ fn hk_check_reports_the_known_list() {
         crates: vec![sketch.to_path_buf()],
         requirements: Some(repo.join("examples/prospera/REQUIREMENTS.md")),
         questions: Some(repo.join("examples/prospera/DECISIONS.md")),
+        sections: Vec::new(),
     };
     let report = check(&config).unwrap();
     let mut found: Vec<String> = report

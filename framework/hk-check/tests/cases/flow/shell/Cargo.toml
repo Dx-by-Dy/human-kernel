@@ -1,0 +1,12 @@
+[package]
+name = "flow-shell"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+flow-kernel = { path = "../kernel" }
+hk-driver = { path = "../../hk-driver" }
+axum = "0.8"
+postcard = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

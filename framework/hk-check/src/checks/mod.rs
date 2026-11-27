@@ -1,6 +1,9 @@
 //! The checks, by group: A — the form of decisions, B — kernel types, D — the shell,
 //! E — rule marks. C (facts and columns) is checked at run time instead (D61, item 3).
+//! Besides the errors, the tool builds the wiring list and the rule coverage (D64).
 
+pub mod coverage;
+pub mod flow;
 pub mod form;
 pub mod marks;
 pub mod setup;
@@ -11,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use syn::Item;
 
-use crate::report::{Finding, ModelMark, Report};
+use crate::report::{Cited, Finding, ModelMark, Report, Wire};
 use crate::source::Crate;
 
 /// Where the checks of one crate put what they find.
@@ -55,6 +58,20 @@ impl<'a> Sink<'a> {
 
     pub fn mark(&mut self, mark: ModelMark) {
         self.report.marks.push(mark);
+    }
+
+    /// A rule ID in a mark of the kernel code.
+    pub fn element(&mut self, cited: Cited) {
+        self.report.elements.push(cited);
+    }
+
+    /// A rule ID in the name of a scenario or the label of an invariant.
+    pub fn scenario(&mut self, cited: Cited) {
+        self.report.scenarios.push(cited);
+    }
+
+    pub fn wire(&mut self, wire: Wire) {
+        self.report.wiring.push(wire);
     }
 }
 

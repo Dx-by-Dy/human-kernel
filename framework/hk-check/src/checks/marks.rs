@@ -13,7 +13,7 @@ use syn::{Expr, Item, Lit, Visibility};
 
 use super::Sink;
 use crate::kernel::{KernelIndex, methods};
-use crate::report::ModelMark;
+use crate::report::{Cited, ModelMark};
 use crate::source::Crate;
 use crate::syntax::{compact, has_receiver, peel_expr, place_of, rule_ids};
 
@@ -28,6 +28,11 @@ pub struct Sources {
 enum Id {
     Rule,
     Model,
+}
+
+/// `R-ORD-2`: a rule ID, not a mark of the model.
+pub fn is_rule_id(id: &str) -> bool {
+    kind_of(id) == Some(Id::Rule)
 }
 
 fn kind_of(id: &str) -> Option<Id> {
@@ -117,6 +122,7 @@ pub fn check(krate: &Crate, index: &KernelIndex, sources: &Sources, sink: &mut S
                 "a rule mark names rule IDs from the requirements (`R-ORD-2`) or marks of the model (`PROPOSED-1`, `QUESTION-2`)",
             ),
             Some(Id::Rule) => {
+                sink.element(Cited { rule: id.clone(), file: path.clone(), line: place.0, text: text.clone() });
                 if let Some(rules) = &sources.rules
                     && !rules.contains(&id)
                 {

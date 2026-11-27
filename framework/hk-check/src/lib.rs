@@ -32,6 +32,9 @@ pub struct Config {
     pub requirements: Option<PathBuf>,
     /// The questions with entries for `PROPOSED-n` and `QUESTION-n`.
     pub questions: Option<PathBuf>,
+    /// Parts of `##` headings of the requirements whose rules the coverage covers
+    /// (`Stage 1`); empty means every rule.
+    pub sections: Vec<String>,
 }
 
 impl Config {
@@ -41,6 +44,7 @@ impl Config {
         Ok(Config {
             requirements: Some(root.join("REQUIREMENTS.md")),
             questions: Some(root.join("QUESTIONS.md")),
+            sections: Vec::new(),
             root,
             crates,
         })
@@ -55,8 +59,8 @@ pub fn check(config: &Config) -> Result<Report, LoadError> {
             crates.push(krate);
         }
     }
-    let rules =
-        config.requirements.as_ref().and_then(|path| std::fs::read_to_string(path).ok()).map(|t| rule_ids_in(&t));
+    let requirements = config.requirements.as_ref().and_then(|path| std::fs::read_to_string(path).ok());
+    let rules = requirements.as_deref().map(rule_ids_in);
     if rules.is_none() {
         report.warnings.push("no requirements file found: rule IDs are not checked against the requirements".into());
     }
@@ -71,6 +75,7 @@ pub fn check(config: &Config) -> Result<Report, LoadError> {
             checks::types::check(index, &mut sink);
             checks::setup::check(krate, index, &mut sink);
             checks::marks::check(krate, index, &sources, &mut sink);
+            checks::coverage::scenarios(krate, &sources, &mut sink);
         }
     }
     let kernels = Kernels {
@@ -83,6 +88,10 @@ pub fn check(config: &Config) -> Result<Report, LoadError> {
     for krate in crates.iter().filter(|k| k.role == Role::Shell) {
         let mut sink = Sink::new(krate, &mut report);
         checks::shell::check(krate, &kernels, &mut sink);
+        checks::flow::check(krate, &kernels, &mut sink);
+    }
+    if let Some(text) = &requirements {
+        checks::coverage::report(text, &config.sections, &mut report);
     }
     report.sort();
     Ok(report)

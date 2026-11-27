@@ -25,11 +25,52 @@ pub struct ModelMark {
     pub text: String,
 }
 
+/// One line of the wiring list (D64, item 2): a function of the shell and the kernel
+/// events it builds, an executor and the command data it runs on, or a machine the
+/// shell registers with the driver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wire {
+    pub file: PathBuf,
+    pub line: usize,
+    /// `fn place`, `executor "ship" for ShipRequest`, `machine Order as "order"`.
+    pub what: String,
+    /// `OrderEvent::Place -> Order`: each event with the machine it is for.
+    pub events: Vec<String>,
+    /// Machines named in `send::<M>`, `send_named::<M>`, `Reply::to::<M>`.
+    pub sends: Vec<String>,
+    /// The function an executor runs, if it is not a closure.
+    pub runs: Option<String>,
+}
+
+/// A place that names a rule: an element of the kernel or a scenario.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cited {
+    pub rule: String,
+    pub file: PathBuf,
+    pub line: usize,
+    pub text: String,
+}
+
+/// What covers one rule of the requirements.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coverage {
+    pub rule: String,
+    pub elements: usize,
+    pub scenarios: usize,
+}
+
 #[derive(Default)]
 pub struct Report {
     pub findings: Vec<Finding>,
     pub marks: Vec<ModelMark>,
     pub warnings: Vec<String>,
+    pub wiring: Vec<Wire>,
+    /// Rule IDs in marks of the kernel code.
+    pub elements: Vec<Cited>,
+    /// Rule IDs in names of scenarios and in labels of invariants.
+    pub scenarios: Vec<Cited>,
+    /// Rules of the requirements in scope, in their order; empty without requirements.
+    pub coverage: Vec<Coverage>,
 }
 
 impl Report {
@@ -37,6 +78,7 @@ impl Report {
         self.findings.sort_by(|a, b| (&a.file, a.line, a.column, a.check).cmp(&(&b.file, b.line, b.column, b.check)));
         self.findings.dedup();
         self.marks.sort_by(|a, b| (&a.file, a.line, &a.mark).cmp(&(&b.file, b.line, &b.mark)));
+        self.wiring.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     }
 
     /// Errors and warnings, for stderr. Paths are shown relative to `root`.
@@ -78,6 +120,43 @@ impl Report {
         for mark in &self.marks {
             let shown = mark.file.strip_prefix(root).unwrap_or(&mark.file);
             let _ = writeln!(out, "  {:<12} {}:{}  {}", mark.mark, shown.display(), mark.line, mark.text);
+        }
+        out
+    }
+
+    /// The wiring list, for stdout.
+    pub fn render_wiring(&self, root: &Path) -> String {
+        if self.wiring.is_empty() {
+            return "Wiring: none\n".to_string();
+        }
+        let mut out = String::from("Wiring:\n");
+        for wire in &self.wiring {
+            let shown = wire.file.strip_prefix(root).unwrap_or(&wire.file);
+            let mut parts = Vec::new();
+            if let Some(runs) = &wire.runs {
+                parts.push(format!("runs {runs}"));
+            }
+            if !wire.events.is_empty() {
+                parts.push(format!("builds {}", wire.events.join(", ")));
+            }
+            if !wire.sends.is_empty() {
+                parts.push(format!("sends to {}", wire.sends.join(", ")));
+            }
+            let rest = if parts.is_empty() { String::new() } else { format!(": {}", parts.join("; ")) };
+            let _ = writeln!(out, "  {}:{}  {}{rest}", shown.display(), wire.line, wire.what);
+        }
+        out
+    }
+
+    /// The rule coverage, for stdout.
+    pub fn render_coverage(&self) -> String {
+        if self.coverage.is_empty() {
+            return String::new();
+        }
+        let width = self.coverage.iter().map(|c| c.rule.len()).max().unwrap_or_default();
+        let mut out = String::from("Rule coverage (elements, scenarios):\n");
+        for rule in &self.coverage {
+            let _ = writeln!(out, "  {:<width$}  {:>3}  {:>3}", rule.rule, rule.elements, rule.scenarios);
         }
         out
     }

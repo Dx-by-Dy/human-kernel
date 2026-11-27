@@ -86,6 +86,8 @@ pub struct KernelIndex {
     pub guards: HashSet<String>,
     /// Variant or struct name → where an obligation sits in it.
     pub obligation_slots: HashMap<String, Vec<ObligationSlot>>,
+    /// The event type of a machine → the machine.
+    pub events: HashMap<usize, usize>,
 }
 
 impl KernelIndex {
@@ -101,6 +103,7 @@ impl KernelIndex {
             impls: Vec::new(),
             guards: HashSet::new(),
             obligation_slots: HashMap::new(),
+            events: HashMap::new(),
         };
         for (module_index, module) in krate.modules.iter().enumerate().filter(|(_, m)| !m.test) {
             for item in &module.items {
@@ -202,6 +205,7 @@ impl KernelIndex {
 
     fn classify(&mut self) {
         let mut marks: Vec<(usize, Kind)> = Vec::new();
+        let mut events: Vec<(usize, usize)> = Vec::new();
         for (index, def) in self.types.iter().enumerate() {
             if let Item::Enum(e) = &def.item
                 && e.variants.is_empty()
@@ -229,6 +233,9 @@ impl KernelIndex {
                         {
                             for found in self.types_in(block.module, &assoc.ty, Some(ty)) {
                                 marks.push((found, Kind::Vocabulary));
+                                if assoc.ident == "Event" {
+                                    events.push((found, ty));
+                                }
                             }
                         }
                     }
@@ -258,6 +265,7 @@ impl KernelIndex {
         for (ty, kind) in marks {
             self.kinds[ty].insert(kind);
         }
+        self.events.extend(events);
         // Errors of decoders: `E` in `Result<Self, E>` of a public constructor.
         let mut errors = Vec::new();
         for block in self.inherent() {

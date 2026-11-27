@@ -1,4 +1,5 @@
-//! D1–D4. What the shell may not do with the kernel (D35, D42, D58, D61).
+//! D1–D4. What the shell may not do with the kernel (D35, D42, D58, D61). D5–D7,
+//! which follow values inside functions, are in [`super::flow`].
 
 use syn::visit::Visit;
 use syn::{Expr, Pat, Type};
@@ -26,7 +27,7 @@ const SQL: [(&str, &str); 8] = [
 ];
 const SQL_SIGNS: [&str; 9] = [" where ", "*", "?", "$1", " values", " join ", " order by ", " group by ", ";"];
 /// Crates whose functions deserialize.
-const FORMATS: [&str; 10] = [
+pub(crate) const FORMATS: [&str; 10] = [
     "serde",
     "serde_json",
     "postcard",
@@ -50,16 +51,38 @@ pub struct Kernels<'a> {
 
 impl Kernels<'_> {
     /// The kernel and its type a full path from the shell names, if any.
-    fn type_at(&self, path: &[String]) -> Option<(&KernelIndex, usize)> {
-        let (first, rest) = path.split_first()?;
-        let (_, index) = self.list.iter().find(|(krate, _)| &krate.lib == first)?;
-        let inside: Vec<String> = std::iter::once("crate".to_string()).chain(rest.iter().cloned()).collect();
-        let found = index.lookup_resolved(&inside).or_else(|| index.unique_name(path.last()?))?;
-        Some((index, found))
+    pub(crate) fn type_at(&self, path: &[String]) -> Option<(&KernelIndex, usize)> {
+        self.type_in(path).map(|(kernel, found)| (self.list[kernel].1, found))
     }
 
-    fn is_kernel_path(&self, path: &[String]) -> bool {
+    /// Like `type_at`, with the position of the kernel in the list.
+    pub(crate) fn type_in(&self, path: &[String]) -> Option<(usize, usize)> {
+        let (first, rest) = path.split_first()?;
+        let kernel = self.list.iter().position(|(krate, _)| &krate.lib == first)?;
+        let index = self.list[kernel].1;
+        let inside: Vec<String> = std::iter::once("crate".to_string()).chain(rest.iter().cloned()).collect();
+        let found = index.lookup_resolved(&inside).or_else(|| index.unique_name(path.last()?))?;
+        Some((kernel, found))
+    }
+
+    pub(crate) fn is_kernel_path(&self, path: &[String]) -> bool {
         path.first().is_some_and(|first| self.list.iter().any(|(krate, _)| &krate.lib == first))
+    }
+
+    /// A free function of a kernel a full path from the shell names: the kernel, the
+    /// module the function is in and its signature.
+    pub(crate) fn function_at(&self, path: &[String]) -> Option<(usize, usize, &syn::Signature)> {
+        let (first, rest) = path.split_first()?;
+        let (name, modules) = rest.split_last()?;
+        let kernel = self.list.iter().position(|(krate, _)| &krate.lib == first)?;
+        let krate = self.list[kernel].0;
+        let inside: Vec<String> = std::iter::once("crate".to_string()).chain(modules.iter().cloned()).collect();
+        krate.modules.iter().enumerate().filter(|(_, m)| !m.test && m.path == inside).find_map(|(module, m)| {
+            m.items.iter().find_map(|item| match item {
+                syn::Item::Fn(function) if function.sig.ident == name => Some((kernel, module, &function.sig)),
+                _ => None,
+            })
+        })
     }
 }
 

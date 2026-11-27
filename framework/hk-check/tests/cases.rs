@@ -74,6 +74,13 @@ fn a_kernel_and_a_shell_that_follow_the_rules_pass() {
     let report = run("clean");
     let marks: Vec<&str> = report.marks.iter().map(|m| m.mark.as_str()).collect();
     assert_eq!(marks, ["PROPOSED-1", "PROPOSED-1"]);
+    assert_eq!(report.warnings, Vec::<String>::new());
+    assert!(report.coverage.iter().all(|c| c.elements > 0 && c.scenarios > 0));
+    let root = cases_dir().join("clean");
+    assert_eq!(
+        report.render_wiring(&root),
+        "Wiring:\n  shell/src/main.rs:14  fn place: builds OrderEvent::Place -> Order; sends to Order\n"
+    );
 }
 
 #[test]
@@ -109,4 +116,42 @@ fn without_requirements_rule_ids_are_not_checked_and_a_warning_says_so() {
     let report = run("form");
     assert_eq!(report.warnings.len(), 1);
     assert!(report.warnings[0].contains("requirements"));
+}
+
+#[test]
+fn what_the_shell_does_with_kernel_objects() {
+    compare("flow");
+}
+
+#[test]
+fn the_wiring_list_shows_what_builds_which_events() {
+    let root = cases_dir().join("flow");
+    let report = run("flow");
+    let shown = report.render_wiring(&root);
+    for line in [
+        "shell/src/choice.rs:22  fn send_each: builds OrderEvent::Upgrade -> Order, OrderEvent::Downgrade -> Order; sends to Order",
+        "shell/src/main.rs:10  machine Order as \"order\"",
+        "shell/src/main.rs:11  executor \"ship\" for Shipment: runs fn release::ship",
+        "shell/src/main.rs:12  executor \"notify\" for Notice: builds OrderEvent::Downgrade -> Order; sends to Order",
+    ] {
+        assert!(shown.contains(line), "no line `{line}` in:\n{shown}");
+    }
+}
+
+#[test]
+fn the_coverage_counts_elements_and_scenarios_of_the_rules_in_scope() {
+    let mut config = Config::workspace(cases_dir().join("flow")).unwrap();
+    config.sections = vec!["Stage 1".into()];
+    let report = check(&config).unwrap();
+    let coverage: Vec<(&str, usize, usize)> =
+        report.coverage.iter().map(|c| (c.rule.as_str(), c.elements, c.scenarios)).collect();
+    assert_eq!(coverage, [("R-ORD-1", 3, 1), ("R-ORD-2", 1, 1), ("R-ORD-3", 1, 1), ("R-ORD-4", 0, 0)]);
+    let warnings: Vec<&str> = report.warnings.iter().map(String::as_str).collect();
+    assert_eq!(
+        warnings,
+        [
+            "rule coverage: no element of the kernel names `R-ORD-4` (`#[rule]` or `.because`)",
+            "rule coverage: no scenario names `R-ORD-4`: name one after it, `r_ord_4_...`",
+        ]
+    );
 }
