@@ -91,7 +91,10 @@ impl Value for Consent {}
 
 /// A registration that passed its checks. A witness: the only way to an account goes
 /// through `Registration::decode`, so an account without consent cannot be built.
+/// Restoring it from storage checks the consent again: the stored form may come from
+/// the network (D59, item 9).
 #[derive(Serialize, Deserialize)]
+#[serde(try_from = "StoredRegistration")]
 pub struct Registration {
     user: Key<User>,
     email: Email,
@@ -100,8 +103,37 @@ pub struct Registration {
 }
 impl Witness for Registration {}
 
+/// The stored form of a registration.
+#[derive(Deserialize)]
+struct StoredRegistration {
+    user: Key<User>,
+    email: Email,
+    password: PasswordHash,
+    consent: Consent,
+}
+
+// review: construction. Restoring from storage goes through the decoder: a consent to
+// a version of the document the service does not know is no consent.
+impl TryFrom<StoredRegistration> for Registration {
+    type Error = RegistrationError;
+
+    fn try_from(stored: StoredRegistration) -> Result<Self, RegistrationError> {
+        let StoredRegistration { user, email, password, consent } = stored;
+        let known = consent.version == CONSENT_VERSION;
+        Self::decode(user, email, password, known, consent.accepted_at)
+    }
+}
+
 pub enum RegistrationError {
     NoConsent,
+}
+
+impl core::fmt::Display for RegistrationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            RegistrationError::NoConsent => "a registration without consent",
+        })
+    }
 }
 
 impl Registration {

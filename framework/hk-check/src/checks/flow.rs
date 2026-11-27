@@ -12,8 +12,9 @@
 //! - D6. The shell does not serialize kernel objects: a call of a serializing function
 //!   of a format crate (`serde_json::to_value`, `postcard::to_vec`) on a kernel type,
 //!   or on a value whose type the check cannot see, and `to_string`, `to_vec`,
-//!   `serialize` on a value of a kernel type. Contracts, command data that are not
-//!   witnesses, identifiers and kinds of entities may be serialized.
+//!   `serialize` on a value of a kernel type. Contracts, parts of command data with
+//!   public fields, identifiers and kinds of entities may be serialized; command data
+//!   itself is a witness (`Payload: Witness`) and may not.
 //! - D7. The shell does not branch on a field of a contract: a field of a value whose
 //!   type is a contract in the condition of an `if` or `while`, the scrutinee or a
 //!   guard of a `match`, or `matches!`.
@@ -182,8 +183,8 @@ impl<'a> Types<'a> {
         self.kernels.list[kernel].1.has(ty, kind)
     }
 
-    /// What the shell may serialize: contracts and command data that are not domain
-    /// types, identifiers and kinds of entities.
+    /// What the shell may serialize: contracts and parts of command data that are not
+    /// domain types, identifiers and kinds of entities.
     fn may_serialize(&self, kernel: usize, ty: usize) -> bool {
         let has = |kind| self.has(kernel, ty, kind);
         has(Kind::Identity)
@@ -692,8 +693,8 @@ impl Flow<'_, '_> {
         if let Some(wire) = self.current.pop()
             && (!wire.events.is_empty()
                 || !wire.sends.is_empty()
-                || wire.runs.is_some()
-                || wire.what.starts_with("machine"))
+                || wire.what.starts_with("machine")
+                || wire.what.starts_with("executor"))
         {
             self.wires.push(wire);
         }
@@ -734,11 +735,22 @@ impl Flow<'_, '_> {
                 let payload = payload.map(|ty| self.type_name(&ty)).unwrap_or_else(|| "?".into());
                 self.visit_expr(&call.receiver);
                 self.open(place_of(&call.method).0, format!("executor {:?} for {payload}", name.value()));
-                if let Expr::Path(p) = run {
-                    if let Some(wire) = self.current.last_mut() {
-                        wire.runs = Some(format!("fn {}", compact(&p.path)));
-                    }
-                } else {
+                // `ship` or `|delivery| ship(.., delivery)`: the function that does the work.
+                let runs = match run {
+                    Expr::Path(p) => Some(&p.path),
+                    Expr::Closure(closure) => match peel_expr(&closure.body) {
+                        Expr::Call(call) => match peel_expr(&call.func) {
+                            Expr::Path(p) => Some(&p.path),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(wire) = self.current.last_mut() {
+                    wire.runs = runs.map(|path| format!("fn {}", compact(path)));
+                }
+                if !matches!(run, Expr::Path(_)) {
                     self.visit_expr(run);
                 }
                 self.close();

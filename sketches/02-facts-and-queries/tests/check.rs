@@ -26,7 +26,6 @@ fn hk_check_reports_the_known_list() {
         .collect();
     found.sort();
     let expected = [
-        "B4 kernel/data/account.rs:95",
         "B6 kernel/data/account.rs:61",
         "B6 kernel/data/account.rs:85",
         "B6 kernel/data/notices.rs:10",

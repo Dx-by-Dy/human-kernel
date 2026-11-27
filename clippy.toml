@@ -1,4 +1,4 @@
-# Scenarios fail by panicking, like any Rust test (sketch README, finding 17).
+# Scenarios fail by panicking, like any Rust test.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

@@ -17,7 +17,7 @@ struct Wrapped {
 fn launder(amount: Amount, view: OrderView, notice: &Notice, shipment: &Shipment, body: Body, wrapped: Wrapped) {
     let _ = serde_json::to_value(&amount); //~ hk::D6
     let _ = serde_json::to_string(&view);
-    let _ = serde_json::to_string(notice);
+    let _ = serde_json::to_string(notice); //~ hk::D6
     let _ = serde_json::to_vec(shipment); //~ hk::D6
     let _ = serde_json::to_string(&body);
     let _ = serde_json::to_string(&wrapped); //~ hk::D6
@@ -38,6 +38,7 @@ pub fn ship(delivery: Delivery<Shipment>) -> Result<Reply, Retry> {
     let shipment = delivery.payload();
     let _ = serde_json::to_string(shipment); //~ hk::D6
     for line in shipment.lines() {
+        let _ = serde_json::to_string(line);
         let _ = serde_json::to_string(&line.sku);
     }
     Ok(Reply::nothing())

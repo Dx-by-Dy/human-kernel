@@ -1,0 +1,18 @@
+[package]
+name = "orders-kernel"
+description = "The example of human-kernel: the kernel of a shop with orders and stock."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hk = { package = "hk-core", path = "../../hk-core" }
+hk-query = { path = "../../hk-query" }
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+hk = { package = "hk-core", path = "../../hk-core", features = ["testing"] }
+
+[features]
+# Observing traits for scenarios of other crates.
+testing = ["hk/testing"]

@@ -1,0 +1,12 @@
+[package]
+name = "orders-shell"
+description = "The example of human-kernel: the shell of a shop with orders and stock."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+orders-kernel = { path = "../kernel" }
+hk-core = { path = "../../hk-core" }
+hk-driver = { path = "../../hk-driver" }
+serde = { version = "1", features = ["derive"] }

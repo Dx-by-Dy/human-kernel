@@ -241,6 +241,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "orders-kernel"
+version = "0.0.0"
+dependencies = [
+ "hk-core",
+ "hk-query",
+ "serde",
+]
+
+[[package]]
+name = "orders-shell"
+version = "0.0.0"
+dependencies = [
+ "hk-core",
+ "hk-driver",
+ "orders-kernel",
+ "serde",
+]
+
+[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

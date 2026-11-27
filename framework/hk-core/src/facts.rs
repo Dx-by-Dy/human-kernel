@@ -171,7 +171,7 @@ pub struct Facts {
 impl Facts {
     /// The answer to a query declared for this event in `needs`. Two queries are the
     /// same when their descriptions are equal, so the decision writes the same call as
-    /// `needs`: `input.facts.get(&sessions_of(owner))`.
+    /// `needs`: `input.facts.get(&orders_of(customer))`.
     ///
     /// Asking for a query that was not declared is a kernel error (D51): the simulator
     /// fails the test, and the driver does not commit the step. `hk-check` reports it

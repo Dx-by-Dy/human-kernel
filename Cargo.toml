@@ -6,6 +6,8 @@ members = [
     "framework/hk-query",
     "framework/hk-driver",
     "framework/hk-check",
+    "framework/example/kernel",
+    "framework/example/shell",
     "sketches/01-access-and-messages",
     "sketches/02-facts-and-queries",
 ]

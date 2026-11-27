@@ -72,8 +72,21 @@ impl Crate {
 pub struct LoadError(pub String);
 
 /// The crate directories of the workspace at `root`, or `root` itself if it is a
-/// single package.
+/// single package. A directory without a manifest stands for the crates directly
+/// inside it, such as a kernel and its shell that belong to a larger workspace.
 pub fn members(root: &Path) -> Result<Vec<PathBuf>, LoadError> {
+    if !root.join("Cargo.toml").is_file() {
+        let mut found: Vec<PathBuf> = fs::read_dir(root)
+            .map_err(|e| LoadError(format!("cannot read {}: {e}", root.display())))?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|dir| dir.join("Cargo.toml").is_file())
+            .collect();
+        found.sort();
+        if found.is_empty() {
+            return Err(LoadError(format!("no Cargo.toml in {} or the directories inside it", root.display())));
+        }
+        return Ok(found);
+    }
     let manifest = read_manifest(&root.join("Cargo.toml"))?.1;
     let Some(workspace) = manifest.get("workspace").and_then(|w| w.as_table()) else {
         return Ok(vec![root.to_path_buf()]);

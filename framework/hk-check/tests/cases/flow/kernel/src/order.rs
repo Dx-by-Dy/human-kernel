@@ -100,11 +100,12 @@ impl Shipment {
     }
 }
 
-/// A notice to a customer: plain command data.
+/// A notice to a customer.
 #[derive(Serialize, Deserialize)]
 pub struct Notice {
     text: String,
 }
+impl Witness for Notice {}
 impl Payload for Notice {}
 
 impl Notice {
